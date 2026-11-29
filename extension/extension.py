@@ -151,7 +151,7 @@ vis.extension.register(
     vis.Extension(
         name="vis-lang-clojure",
         description="Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
-        version="1.20.31",
+        version="1.20.32",
         alias="clj",
         symbols=[
             vis.Symbol(ClojureTools(workspace_root=vis.ctx.workspace.root), name="clj")
