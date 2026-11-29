@@ -54,18 +54,13 @@ def test_a_kept_process_is_found_with_strict_shell_attach(fake, monkeypatch):
     first = bridge.process_for(fake.cwd)
     bridge.detach_all()
 
-    def attach(options=None, **keywords):
-        # The current interface pin sends a map. The next pin sends keywords.
-        assert (options or keywords) == {
-            "op": "attach",
-            "id": bridge.shell_id(fake.cwd),
-        }
+    def attach(shell_id, *, is_jailed=False):
+        assert shell_id == bridge.shell_id(fake.cwd)
         return first.live.shell
 
     try:
         with monkeypatch.context() as patched:
-            patched.setattr(vis, "ShellFuture", object(), raising=False)
-            patched.setattr(vis, "shell", attach)
+            patched.setattr(vis.shells, "attach", attach)
             assert bridge.serves(fake.cwd)
     finally:
         bridge.process_for(fake.cwd)
@@ -289,7 +284,9 @@ def test_the_cli_and_its_child_java_use_session_scratch(
     monkeypatch.setenv("TMPDIR", str(scratch))
     monkeypatch.delenv("VIS_SESSION_TMPDIR", raising=False)
     call_env = {"VIS_SESSION_TMPDIR": str(scratch), "TMPDIR": str(scratch)}
-    monkeypatch.setattr(bridge.vis, "call_env", lambda: call_env if has_scratch else {})
+    monkeypatch.setattr(
+        bridge.vis.ctx.env, "call", lambda: call_env if has_scratch else {}
+    )
 
     assert bridge.library_classpath() == "/jars/library.jar"
 
@@ -458,9 +455,12 @@ def test_a_transient_403_logs_both_attempts_without_credentials(tmp_path, monkey
     monkeypatch.setattr(bridge, "tool_path", lambda *arguments: "/bin/clojure")
     monkeypatch.setattr(bridge, "run", lambda *args, **kwargs: next(outcomes))
     monkeypatch.setattr(bridge, "_CLASSPATH", None)
-    monkeypatch.setattr(
-        bridge.vis, "log", lambda level, message: events.append((level, message))
-    )
+    for level in ("info", "warn"):
+        monkeypatch.setattr(
+            bridge.vis.log,
+            level,
+            lambda message, level=level: events.append((level, message)),
+        )
 
     with pytest.raises(bridge.ClojureError, match="403"):
         bridge.library_classpath()
@@ -484,9 +484,12 @@ def test_resolution_timeout_logs_the_deadline_without_the_error(tmp_path, monkey
     monkeypatch.setattr(bridge, "tool_path", lambda *arguments: "/bin/clojure")
     monkeypatch.setattr(bridge, "run", timed_out)
     monkeypatch.setattr(bridge, "_CLASSPATH", None)
-    monkeypatch.setattr(
-        bridge.vis, "log", lambda level, message: events.append((level, message))
-    )
+    for level in ("info", "warn"):
+        monkeypatch.setattr(
+            bridge.vis.log,
+            level,
+            lambda message, level=level: events.append((level, message)),
+        )
 
     with pytest.raises(ToolTimeout, match="secret token"):
         bridge.library_classpath()
@@ -599,7 +602,7 @@ def _declared(monkeypatch):
     """The keyword arguments the entrypoint gives `vis.Extension`."""
     registered = []
     monkeypatch.setattr(vis, "Extension", lambda **declaration: declaration)
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.extension, "register", registered.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     return registered[0]
 

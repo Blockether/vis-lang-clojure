@@ -48,7 +48,7 @@ from vis_lang_interface.process import attach_shell
 
 from vis_lang_clojure import jail
 
-LIBRARY_VERSION = "1.20.30"
+LIBRARY_VERSION = "1.20.31"
 """Release of `com.blockether/vis-lang-clojure` this glue speaks to."""
 
 MAIN = "com.blockether.vis.lang.clojure.cli"
@@ -172,7 +172,7 @@ def shared_paths():
 def session_scratch():
     """The session scratch directory, if Vis supplies one for this call."""
     name = "VIS_SESSION_TMPDIR"
-    return vis.call_env().get(name, os.environ.get(name))
+    return vis.ctx.env.call().get(name, os.environ.get(name))
 
 
 def boot_environment(boot):
@@ -412,8 +412,7 @@ def library_classpath(refresh=False):
             f'{{:deps {{com.blockether/vis-lang-clojure {{:mvn/version "{LIBRARY_VERSION}"}}}}'
             f' :mvn/local-repo "{maven_repository()}"}}'
         )
-        vis.log(
-            "info",
+        vis.log.info(
             f"vis-lang-clojure: library classpath resolution started version={LIBRARY_VERSION}",
         )
         try:
@@ -424,8 +423,7 @@ def library_classpath(refresh=False):
                 timeout_s=BOOT_TIMEOUT_S,
             )
         except ToolTimeout:
-            vis.log(
-                "warn",
+            vis.log.warn(
                 f"vis-lang-clojure: library classpath resolution status=timeout timeout_s={BOOT_TIMEOUT_S:g}",
             )
             raise
@@ -433,8 +431,7 @@ def library_classpath(refresh=False):
         if not done.is_ok or not lines:
             said = (done.err or done.out).strip()
             mentions_403 = "true" if re.search(r"(?<!\d)403(?!\d)", said) else "false"
-            vis.log(
-                "warn",
+            vis.log.warn(
                 "vis-lang-clojure: library classpath resolution "
                 f"status=failed exit_code={done.exit_code} duration_ms={done.duration_ms} output_mentions_403={mentions_403}",
             )
@@ -443,8 +440,7 @@ def library_classpath(refresh=False):
             )
             raise ClojureError(f"{message}\n{said}" if said else message)
         _CLASSPATH = lines[-1]
-        vis.log(
-            "info",
+        vis.log.info(
             f"vis-lang-clojure: library classpath resolution status=ok duration_ms={done.duration_ms}",
         )
         return _CLASSPATH

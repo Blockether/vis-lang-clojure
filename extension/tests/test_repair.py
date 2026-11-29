@@ -100,9 +100,9 @@ def extension(monkeypatch, tmp_path):
 
     (tmp_path / "deps.edn").write_text("{}\n")
     monkeypatch.setattr(bridge, "call", check)
-    monkeypatch.setattr(vis, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: tmp_path)
     monkeypatch.setattr(vis, "state", {})
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.extension, "register", registered.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     return registered[0]
 

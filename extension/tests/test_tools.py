@@ -451,7 +451,7 @@ def test_a_repl_start_passes_the_variables_of_an_op_hook(tools, monkeypatch):
     clj, fake = tools
     fake.script({"repl:start": {"ok": True, "result": {"status": "up"}}})
     added = {"HOOK_VAR": "on", "DROPPED": None}
-    monkeypatch.setattr(bridge.vis, "call_env", lambda: added, raising=False)
+    monkeypatch.setattr(bridge.vis.ctx.env, "call", lambda: added)
     clj.repl_start(cwd=fake.cwd)
     assert fake.sent("repl")["arg"] == {"env": added}
 
@@ -460,7 +460,7 @@ def test_a_test_run_passes_the_variables_of_an_op_hook(tools, monkeypatch):
     clj, fake = tools
     fake.script({"test": {"ok": True, "result": {"is_pass": True, "test": 1}}})
     added = {"HOOK_VAR": "on", "DROPPED": None}
-    monkeypatch.setattr(bridge.vis, "call_env", lambda: added, raising=False)
+    monkeypatch.setattr(bridge.vis.ctx.env, "call", lambda: added)
     clj.run_tests(cwd=fake.cwd, namespaces=["a.core-test"])
     assert fake.sent("test")["arg"]["env"] == added
 
@@ -885,8 +885,8 @@ def test_entrypoint_binds_the_live_sdk_workspace_root(tmp_path, monkeypatch):
         (root / "deps.edn").write_text("{}\n")
     current = {"root": roots[0]}
     registered = []
-    monkeypatch.setattr(vis, "workspace_root", lambda: current["root"])
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: current["root"])
+    monkeypatch.setattr(vis.extension, "register", registered.append)
 
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     assert len(registered) == 1
@@ -898,7 +898,7 @@ def test_entrypoint_binds_the_live_sdk_workspace_root(tmp_path, monkeypatch):
 
 def _entrypoint_tags(monkeypatch):
     registered = []
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.extension, "register", registered.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     members = registered[0].symbols[0].contract["members"]
     return {member["name"].rsplit(".", 1)[-1]: member["tag"] for member in members}
@@ -906,21 +906,21 @@ def _entrypoint_tags(monkeypatch):
 
 def _older_host(monkeypatch):
     """Stand in for a Vis host that knows only observation and mutation tags."""
-    method = vis.method
+    method = vis.extension.method
 
     def older(fn=None, *, tag="observation", **options):
         if tag not in ("observation", "mutation"):
             raise ValueError(
-                f"vis.method tag must be observation or mutation, got {tag!r}"
+                f"vis.extension.method tag must be observation or mutation, got {tag!r}"
             )
         return method(fn, tag=tag, **options)
 
-    monkeypatch.setattr(vis, "method", older)
+    monkeypatch.setattr(vis.extension, "method", older)
 
 
 def _knows_verification():
     try:
-        vis.method(tag="verification")
+        vis.extension.method(tag="verification")
     except ValueError:
         return False
     return True
@@ -938,7 +938,7 @@ def test_lint_and_test_runs_report_as_checks(monkeypatch):
 
 def test_syntax_check_is_not_exported_or_advertised(monkeypatch):
     registered = []
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.extension, "register", registered.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     extension = registered[0]
     members = extension.symbols[0].contract["members"]
@@ -955,9 +955,9 @@ def test_the_entrypoint_guards_patches_and_python_writes(monkeypatch, tmp_path):
     path.write_text("(a)\n")
 
     monkeypatch.setattr(bridge, "call", lambda *args, **kwargs: calls.append(args))
-    monkeypatch.setattr(vis, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: tmp_path)
     monkeypatch.setattr(vis, "state", {})
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.extension, "register", registered.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     extension = registered[0]
     assert [(tuple(hook.ops), hook.phase) for hook in extension.op_hooks] == [
@@ -985,7 +985,7 @@ def test_every_tool_owns_an_activity_and_an_evaluation_shows_its_code(monkeypatc
     from vis_lang_clojure.tools import ClojureTools
 
     registered = []
-    monkeypatch.setattr(vis, "register_extension", registered.append)
+    monkeypatch.setattr(vis.extension, "register", registered.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     members = registered[0].symbols[0].contract["members"]
     for name in (member["name"].rsplit(".", 1)[-1] for member in members):
@@ -1022,7 +1022,7 @@ def test_a_running_evaluation_shows_the_code_as_its_result_does(tools, monkeypat
     # User report 2026-10-30: a running clj.repl_eval showed the code as typed, then
     # the result showed it formatted, so the code changed shape when the call ended.
     clj, fake = tools
-    monkeypatch.setattr(vis, "register_extension", lambda extension: None)
+    monkeypatch.setattr(vis.extension, "register", lambda extension: None)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     activity = getattr(type(clj).repl_eval, "__vis_symbol_activity__")
 

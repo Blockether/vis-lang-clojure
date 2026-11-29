@@ -27,7 +27,7 @@ def _bind(
     setattr(
         ClojureTools,
         name,
-        vis.method(
+        vis.extension.method(
             tag=tag,
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
@@ -48,9 +48,7 @@ def _evaluated_code(args, kwargs):
     try:
         code = tools._shown_code(code, str(kwargs.get("cwd") or ""))
     except Exception as exc:
-        vis.log(
-            "warn", f"vis-lang-clojure: running code layout status=failed error={exc}"
-        )
+        vis.log.warn(f"vis-lang-clojure: running code layout status=failed error={exc}")
     return _given_code((), {"code": code})
 
 
@@ -149,14 +147,14 @@ GRANTS = [
 ]
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="vis-lang-clojure",
         description="Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
-        version="1.20.30",
+        version="1.20.31",
         alias="clj",
         symbols=[
-            vis.Symbol(ClojureTools(workspace_root=vis.workspace_root), name="clj")
+            vis.Symbol(ClojureTools(workspace_root=vis.ctx.workspace.root), name="clj")
         ],
         prompt=PROMPT,
         op_hooks=GUARD.op_hooks(),

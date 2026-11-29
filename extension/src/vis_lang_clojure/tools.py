@@ -482,7 +482,7 @@ class ClojureTools:
         `target/coverage/clofidence.json`, which `graphify crap` reads.
 
         The tests get the variables that a `before` op hook on `clj.run_tests`
-        adds with `vis.with_env`. A live REPL is reused only when it was started
+        adds with `vis.hook.env`. A live REPL is reused only when it was started
         with the same variables; otherwise the tests run in a clean JVM.
         """
         paths = string_list(paths)
@@ -526,7 +526,7 @@ class ClojureTools:
         the project, so it survives between calls. A live REPL is never
         replaced, because its state is the work. Stop it first when you want a
         new classpath. The REPL JVM gets the variables that a `before` op hook
-        on `clj.repl_start` adds with `vis.with_env`. Raises RuntimeError when
+        on `clj.repl_start` adds with `vis.hook.env`. Raises RuntimeError when
         the nREPL cannot start, with the cause, the command and the end of the
         launcher log.
         """
