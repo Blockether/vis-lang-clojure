@@ -118,6 +118,8 @@ def test_hook_repairs_a_file_only_after_the_block(extension, tmp_path):
     path.write_text("(b\n")
     assert path.read_text() == "(b\n"
     after["fn"](call)
+    # The next block waits for repair. Context only waits for a short time.
+    before["fn"](call)
     context = extension["ctx"]()
     assert path.read_text() == "(b)\n"
     assert "clojure_syntax_errors" not in context
@@ -133,4 +135,5 @@ def test_hook_keeps_an_unrepairable_write_visible(extension, tmp_path):
     path.write_text("(a]\n")
     after["fn"](call)
     assert path.read_text() == "(a]\n"
+    before["fn"](call)
     assert extension["ctx"]()["clojure_syntax_errors"]
