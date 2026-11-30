@@ -6,8 +6,8 @@ import runpy
 import sys
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
+from blockether import vis
 from vis_lang_interface import ToolMissing, ToolRun, ToolTimeout
 
 from vis_lang_clojure import bridge, jail
@@ -55,12 +55,13 @@ def test_a_kept_process_is_found_with_strict_shell_attach(fake, monkeypatch):
     bridge.detach_all()
 
     def attach(shell_id, *, is_jailed=False):
+        assert not is_jailed
         assert shell_id == bridge.shell_id(fake.cwd)
         return first.live.shell
 
     try:
         with monkeypatch.context() as patched:
-            patched.setattr(vis.shells, "attach", attach)
+            patched.setattr(vis.Shell, "attach", attach)
             assert bridge.serves(fake.cwd)
     finally:
         bridge.process_for(fake.cwd)
@@ -284,9 +285,7 @@ def test_the_cli_and_its_child_java_use_session_scratch(
     monkeypatch.setenv("TMPDIR", str(scratch))
     monkeypatch.delenv("VIS_SESSION_TMPDIR", raising=False)
     call_env = {"VIS_SESSION_TMPDIR": str(scratch), "TMPDIR": str(scratch)}
-    monkeypatch.setattr(
-        bridge.vis.ctx.env, "call", lambda: call_env if has_scratch else {}
-    )
+    monkeypatch.setattr(bridge, "call_env", lambda: call_env if has_scratch else {})
 
     assert bridge.library_classpath() == "/jars/library.jar"
 
@@ -455,9 +454,9 @@ def test_a_transient_403_logs_both_attempts_without_credentials(tmp_path, monkey
     monkeypatch.setattr(bridge, "tool_path", lambda *arguments: "/bin/clojure")
     monkeypatch.setattr(bridge, "run", lambda *args, **kwargs: next(outcomes))
     monkeypatch.setattr(bridge, "_CLASSPATH", None)
-    for level in ("info", "warn"):
+    for level in ("info", "warning"):
         monkeypatch.setattr(
-            bridge.vis.log,
+            bridge._LOG,
             level,
             lambda message, level=level: events.append((level, message)),
         )
@@ -465,7 +464,7 @@ def test_a_transient_403_logs_both_attempts_without_credentials(tmp_path, monkey
     with pytest.raises(bridge.ClojureError, match="403"):
         bridge.library_classpath()
     assert bridge.library_classpath() == "/jars/library.jar"
-    assert [level for level, _ in events] == ["info", "warn", "info", "info"]
+    assert [level for level, _ in events] == ["info", "warning", "info", "info"]
     assert "status=failed" in events[1][1]
     assert "output_mentions_403=true" in events[1][1]
     assert "exit_code=1" in events[1][1]
@@ -484,16 +483,16 @@ def test_resolution_timeout_logs_the_deadline_without_the_error(tmp_path, monkey
     monkeypatch.setattr(bridge, "tool_path", lambda *arguments: "/bin/clojure")
     monkeypatch.setattr(bridge, "run", timed_out)
     monkeypatch.setattr(bridge, "_CLASSPATH", None)
-    for level in ("info", "warn"):
+    for level in ("info", "warning"):
         monkeypatch.setattr(
-            bridge.vis.log,
+            bridge._LOG,
             level,
             lambda message, level=level: events.append((level, message)),
         )
 
     with pytest.raises(ToolTimeout, match="secret token"):
         bridge.library_classpath()
-    assert [level for level, _ in events] == ["info", "warn"]
+    assert [level for level, _ in events] == ["info", "warning"]
     assert "status=timeout" in events[1][1]
     assert f"timeout_s={bridge.BOOT_TIMEOUT_S:g}" in events[1][1]
     assert all("secret" not in message for _, message in events)
@@ -598,13 +597,12 @@ def test_a_grant_the_host_would_refuse_is_left_out(tmp_path, monkeypatch):
     ) == (str(tool),)
 
 
-def _declared(monkeypatch):
-    """The keyword arguments the entrypoint gives `vis.Extension`."""
-    registered = []
-    monkeypatch.setattr(vis, "Extension", lambda **declaration: declaration)
-    monkeypatch.setattr(vis.extension, "register", registered.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    return registered[0]
+def _declared():
+    """Compile the declaration that the host reads."""
+    namespace = runpy.run_path(
+        str(Path(__file__).resolve().parents[1] / "extension.py")
+    )
+    return namespace["extension"].to_declaration()
 
 
 def test_the_toolchain_is_read_only_and_the_caches_are_writable(tmp_path, monkeypatch):
@@ -614,13 +612,13 @@ def test_the_toolchain_is_read_only_and_the_caches_are_writable(tmp_path, monkey
     monkeypatch.setenv("MAVEN_LOCAL_REPO", str(tmp_path / "m2"))
     monkeypatch.setenv("GITLIBS", str(tmp_path / "gitlibs"))
     monkeypatch.setenv("CLJ_CONFIG", str(tmp_path / "no-configuration"))
-    grants = _declared(monkeypatch)["grants"]
-    assert [(str(grant.path), grant.mode) for grant in grants] == [
+    grants = _declared()["grants"]
+    assert [(str(grant["path"]), grant["mode"]) for grant in grants] == [
         (str(clojure), "read"),
         (str(tmp_path / "m2"), "read_write"),
         (str(tmp_path / "gitlibs"), "read_write"),
     ]
-    assert all(grant.reason for grant in grants)
+    assert all(grant["reason"] for grant in grants)
 
 
 def test_an_override_is_run_as_written(tmp_path, monkeypatch):

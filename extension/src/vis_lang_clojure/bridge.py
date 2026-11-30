@@ -27,6 +27,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import itertools
+import logging
 import os
 import re
 import secrets
@@ -35,7 +36,6 @@ import shutil
 import sys
 import threading
 
-import blockether.vis.extension as vis
 from vis_lang_interface import (
     RuntimeGone,
     ToolMissing,
@@ -44,12 +44,14 @@ from vis_lang_interface import (
     runtime,
     tool_path,
 )
-from vis_lang_interface.process import attach_shell
+from vis_lang_interface.process import attach_shell, call_env
 
 from vis_lang_clojure import jail
 
-LIBRARY_VERSION = "1.20.32"
+LIBRARY_VERSION = "2.0.0"
 """Release of `com.blockether/vis-lang-clojure` this glue speaks to."""
+
+_LOG = logging.getLogger(__name__)
 
 MAIN = "com.blockether.vis.lang.clojure.cli"
 """Namespace the Clojure CLI runs."""
@@ -172,7 +174,7 @@ def shared_paths():
 def session_scratch():
     """The session scratch directory, if Vis supplies one for this call."""
     name = "VIS_SESSION_TMPDIR"
-    return vis.ctx.env.call().get(name, os.environ.get(name))
+    return call_env().get(name, os.environ.get(name))
 
 
 def boot_environment(boot):
@@ -412,7 +414,7 @@ def library_classpath(refresh=False):
             f'{{:deps {{com.blockether/vis-lang-clojure {{:mvn/version "{LIBRARY_VERSION}"}}}}'
             f' :mvn/local-repo "{maven_repository()}"}}'
         )
-        vis.log.info(
+        _LOG.info(
             f"vis-lang-clojure: library classpath resolution started version={LIBRARY_VERSION}",
         )
         try:
@@ -423,7 +425,7 @@ def library_classpath(refresh=False):
                 timeout_s=BOOT_TIMEOUT_S,
             )
         except ToolTimeout:
-            vis.log.warn(
+            _LOG.warning(
                 f"vis-lang-clojure: library classpath resolution status=timeout timeout_s={BOOT_TIMEOUT_S:g}",
             )
             raise
@@ -431,7 +433,7 @@ def library_classpath(refresh=False):
         if not done.is_ok or not lines:
             said = (done.err or done.out).strip()
             mentions_403 = "true" if re.search(r"(?<!\d)403(?!\d)", said) else "false"
-            vis.log.warn(
+            _LOG.warning(
                 "vis-lang-clojure: library classpath resolution "
                 f"status=failed exit_code={done.exit_code} duration_ms={done.duration_ms} output_mentions_403={mentions_403}",
             )
@@ -440,7 +442,7 @@ def library_classpath(refresh=False):
             )
             raise ClojureError(f"{message}\n{said}" if said else message)
         _CLASSPATH = lines[-1]
-        vis.log.info(
+        _LOG.info(
             f"vis-lang-clojure: library classpath resolution status=ok duration_ms={done.duration_ms}",
         )
         return _CLASSPATH
@@ -683,7 +685,7 @@ def serves(root):
         kept = attach_shell(shell_id(root))
     except Exception:
         return False
-    return str(kept.get("status")) == "running"
+    return kept.poll() is None
 
 
 def served():

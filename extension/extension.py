@@ -1,6 +1,8 @@
 """Vis entrypoint. The tools themselves live in vis_lang_clojure."""
 
-import blockether.vis.extension as vis
+import logging
+
+from blockether import vis
 from vis_lang_interface import presentation, prompt
 from vis_lang_interface.syntax import SyntaxGuard
 
@@ -13,13 +15,20 @@ from vis_lang_clojure.tools import (
     _check_syntax,
 )
 
+extension = vis.Extension(
+    name="vis-lang-clojure",
+    description="Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
+    version="2.0.0",
+    alias="clj",
+)
+
 
 def _bind(
     name,
     label,
     build,
     *,
-    tag: vis.SymbolTag = "observation",
+    tag: vis.types.ToolTag = "observation",
     show_start=True,
     describe=None,
 ):
@@ -27,7 +36,7 @@ def _bind(
     setattr(
         ClojureTools,
         name,
-        vis.extension.method(
+        extension.method(
             tag=tag,
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
@@ -48,7 +57,7 @@ def _evaluated_code(args, kwargs):
     try:
         code = tools._shown_code(code, str(kwargs.get("cwd") or ""))
     except Exception as exc:
-        vis.log.warn(f"vis-lang-clojure: running code layout status=failed error={exc}")
+        logging.getLogger(__name__).warning("Running code layout failed: %s", exc)
     return _given_code((), {"code": code})
 
 
@@ -96,13 +105,13 @@ _bind(
     lambda result: presentation.session_presentation("Attach to Clojure REPL", result),
     tag="mutation",
 )
-_bind(
-    "repl_eval",
+_repl_eval_activity = presentation.activity(
     "Evaluate in Clojure REPL",
     lambda result: presentation.repl_presentation("Evaluate in Clojure REPL", result),
-    tag="mutation",
     describe=_evaluated_code,
 )
+extension.method(tag="mutation", activity=_repl_eval_activity)(ClojureTools.repl_eval)
+
 
 PROMPT = prompt.routing(
     "Clojure",
@@ -128,37 +137,26 @@ PROMPT = prompt.routing(
 )
 
 # Keeps the files the Clojure reader reads parseable, across Python writes.
-GUARD = SyntaxGuard(LANGUAGE, SYNTAX_SUFFIXES, _check_syntax, repair=repair_source)
+GUARD = SyntaxGuard(
+    LANGUAGE, SYNTAX_SUFFIXES, _check_syntax, repair=repair_source, background=True
+)
 
 # Vis gives these paths only to this extension's own processes.
-GRANTS = [
-    *(
-        vis.Grant(path, reason="Run the JDK and the Clojure CLI for the Clojure tools.")
-        for path in toolchain_paths()
-    ),
-    *(
-        vis.Grant(
-            path,
-            "read_write",
-            reason="Share the Maven, git and tools.deps caches with the person's tools.",
-        )
-        for path in grantable(shared_paths(), existing=False)
-    ),
-]
-
-
-vis.extension.register(
-    vis.Extension(
-        name="vis-lang-clojure",
-        description="Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
-        version="1.20.32",
-        alias="clj",
-        symbols=[
-            vis.Symbol(ClojureTools(workspace_root=vis.ctx.workspace.root), name="clj")
-        ],
-        prompt=PROMPT,
-        op_hooks=GUARD.op_hooks(),
-        ctx=GUARD.ctx,
-        grants=GRANTS,
+for path in toolchain_paths():
+    extension.grant(
+        path, reason="Run the JDK and the Clojure CLI for the Clojure tools."
     )
+for path in grantable(shared_paths(), existing=False):
+    extension.grant(
+        path,
+        "read_write",
+        reason="Share the Maven, git and tools.deps caches with the person's tools.",
+    )
+
+extension.expose(
+    ClojureTools(workspace_root=vis.context.workspace_root),
+    name="clj",
 )
+extension.prompt = PROMPT
+extension.ctx = GUARD.ctx
+GUARD.register_hooks(extension)

@@ -3,8 +3,8 @@
 import runpy
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
+from blockether import vis
 from vis_lang_interface import Diagnostic
 
 from vis_lang_clojure import bridge
@@ -451,7 +451,7 @@ def test_a_repl_start_passes_the_variables_of_an_op_hook(tools, monkeypatch):
     clj, fake = tools
     fake.script({"repl:start": {"ok": True, "result": {"status": "up"}}})
     added = {"HOOK_VAR": "on", "DROPPED": None}
-    monkeypatch.setattr(bridge.vis.ctx.env, "call", lambda: added)
+    monkeypatch.setattr(vis.context, "call_env", lambda: added)
     clj.repl_start(cwd=fake.cwd)
     assert fake.sent("repl")["arg"] == {"env": added}
 
@@ -460,7 +460,7 @@ def test_a_test_run_passes_the_variables_of_an_op_hook(tools, monkeypatch):
     clj, fake = tools
     fake.script({"test": {"ok": True, "result": {"is_pass": True, "test": 1}}})
     added = {"HOOK_VAR": "on", "DROPPED": None}
-    monkeypatch.setattr(bridge.vis.ctx.env, "call", lambda: added)
+    monkeypatch.setattr(vis.context, "call_env", lambda: added)
     clj.run_tests(cwd=fake.cwd, namespaces=["a.core-test"])
     assert fake.sent("test")["arg"]["env"] == added
 
@@ -877,122 +877,91 @@ def test_draft_switch_targets_live_clojure_project_for_every_tool(
     assert fake.sent("repl")["root"] == str(roots[0].resolve())
 
 
+def _entrypoint():
+    return runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))[
+        "extension"
+    ].to_declaration()
+
+
 def test_entrypoint_binds_the_live_sdk_workspace_root(tmp_path, monkeypatch):
-    # Blockether/vis#280: registration must use the shared, live SDK door.
+    # Blockether/vis#280: the exposed methods must use the workspace of each call.
     roots = (tmp_path / "source", tmp_path / "draft")
     for root in roots:
         root.mkdir()
         (root / "deps.edn").write_text("{}\n")
     current = {"root": roots[0]}
-    registered = []
-    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: current["root"])
-    monkeypatch.setattr(vis.extension, "register", registered.append)
+    seen = []
+    monkeypatch.setattr(vis.context, "workspace_root", lambda: current["root"])
 
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    assert len(registered) == 1
-    language = registered[0].symbols[0].fn
+    def format_source(verb, args, *, root):
+        assert verb == "format"
+        seen.append(root)
+        return {"text": args["code"]}
+
+    monkeypatch.setattr(bridge, "call", format_source)
+    methods = _entrypoint()["symbols"][0]["methods"]
+    formatter = next(method for method in methods if method["name"] == "format_code")
     for root in roots:
         current["root"] = root
-        assert language._root(".") == str(root.resolve())
+        formatter["fn"](source="x\n")
+    assert [Path(root) for root in seen] == [root.resolve() for root in roots]
 
 
-def _entrypoint_tags(monkeypatch):
-    registered = []
-    monkeypatch.setattr(vis.extension, "register", registered.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    members = registered[0].symbols[0].contract["members"]
-    return {member["name"].rsplit(".", 1)[-1]: member["tag"] for member in members}
-
-
-def _older_host(monkeypatch):
-    """Stand in for a Vis host that knows only observation and mutation tags."""
-    method = vis.extension.method
-
-    def older(fn=None, *, tag="observation", **options):
-        if tag not in ("observation", "mutation"):
-            raise ValueError(
-                f"vis.extension.method tag must be observation or mutation, got {tag!r}"
-            )
-        return method(fn, tag=tag, **options)
-
-    monkeypatch.setattr(vis.extension, "method", older)
-
-
-def _knows_verification():
-    try:
-        vis.extension.method(tag="verification")
-    except ValueError:
-        return False
-    return True
-
-
-@pytest.mark.skipif(
-    not _knows_verification(), reason="this Vis SDK predates check tags"
-)
 def test_lint_and_test_runs_report_as_checks(monkeypatch):
-    tags = _entrypoint_tags(monkeypatch)
+    tags = {
+        method["name"]: method["tag"]
+        for method in _entrypoint()["symbols"][0]["methods"]
+    }
     assert (tags["lint_code"], tags["run_tests"]) == ("verification", "verification")
     assert "check_syntax" not in tags
     assert tags["format_code"] == "mutation"
 
 
 def test_syntax_check_is_not_exported_or_advertised(monkeypatch):
-    registered = []
-    monkeypatch.setattr(vis.extension, "register", registered.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    extension = registered[0]
-    members = extension.symbols[0].contract["members"]
+    extension = _entrypoint()
+    members = extension["symbols"][0]["methods"]
     assert "clj.check_syntax" not in {member["name"] for member in members}
-    assert not hasattr(extension.symbols[0].fn, "check_syntax")
-    assert "check_syntax" not in extension.prompt
+    assert "check_syntax" not in extension["prompt"]
 
 
 def test_the_entrypoint_guards_patches_and_python_writes(monkeypatch, tmp_path):
-    registered = []
     calls = []
     (tmp_path / "deps.edn").write_text("{}\n")
     path = tmp_path / "core.clj"
     path.write_text("(a)\n")
 
     monkeypatch.setattr(bridge, "call", lambda *args, **kwargs: calls.append(args))
-    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: tmp_path)
-    monkeypatch.setattr(vis, "state", {})
-    monkeypatch.setattr(vis.extension, "register", registered.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    extension = registered[0]
-    assert [(tuple(hook.ops), hook.phase) for hook in extension.op_hooks] == [
+    monkeypatch.setattr(vis.context, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        vis.context, "workspace_files", lambda: list(tmp_path.glob("*"))
+    )
+    extension = _entrypoint()
+    assert [(tuple(hook["ops"]), hook["phase"]) for hook in extension["op_hooks"]] == [
         (("py3",), "before"),
         (("py3",), "after"),
     ]
-    assert callable(extension.ctx)
-    guard = getattr(extension.ctx, "__self__")
+    assert callable(extension["ctx"])
+    guard = getattr(extension["ctx"], "__self__")
     assert guard.key == "clojure_syntax_errors"
     assert all(
         guard.covers(f"src/a{suffix}") for suffix in (".clj", ".cljs", ".cljc", ".edn")
     )
     assert not guard.covers("src/a.py")
-    before, after = extension.op_hooks
+    before, after = extension["op_hooks"]
     block = {"op": "py3", "args": [], "result": {}}
-    before.fn(block)
+    before["fn"](block)
     path.write_text("(a]\n")
-    after.fn(block)
+    after["fn"](block)
     assert guard.ctx()["clojure_syntax_errors"]
     # The reader runs in Python, so a syntax check never starts the JVM bridge.
     assert calls == []
 
 
 def test_every_tool_owns_an_activity_and_an_evaluation_shows_its_code(monkeypatch):
-    from vis_lang_clojure.tools import ClojureTools
-
-    registered = []
-    monkeypatch.setattr(vis.extension, "register", registered.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    members = registered[0].symbols[0].contract["members"]
-    for name in (member["name"].rsplit(".", 1)[-1] for member in members):
-        label = getattr(ClojureTools, name).__vis_symbol_activity__.label
-        assert label[:1].isupper() and "_" not in label, name
-
-    activity = getattr(ClojureTools.repl_eval, "__vis_symbol_activity__")
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
+    methods = module["extension"].to_declaration()["symbols"][0]["methods"]
+    assert all(method["activity"]["label"][:1].isupper() for method in methods)
+    activity = module["_repl_eval_activity"]
     running = activity.render(phase="start", args=(), kwargs={"code": "(+ 1 2)"})
     assert (running.headline, running.summary) == (
         "Evaluate in Clojure REPL",
@@ -1022,9 +991,8 @@ def test_a_running_evaluation_shows_the_code_as_its_result_does(tools, monkeypat
     # User report 2026-10-30: a running clj.repl_eval showed the code as typed, then
     # the result showed it formatted, so the code changed shape when the call ended.
     clj, fake = tools
-    monkeypatch.setattr(vis.extension, "register", lambda extension: None)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    activity = getattr(type(clj).repl_eval, "__vis_symbol_activity__")
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
+    activity = module["_repl_eval_activity"]
 
     def shown():
         running = activity.render(

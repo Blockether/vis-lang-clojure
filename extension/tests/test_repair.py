@@ -4,8 +4,8 @@ import json
 import runpy
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
+from blockether import vis
 
 from vis_lang_clojure import bridge, reader
 from vis_lang_clojure.repair import repair_code, repair_source
@@ -84,7 +84,6 @@ def test_a_lost_closer_stays_with_the_opener_that_the_edit_added():
 
 @pytest.fixture
 def extension(monkeypatch, tmp_path):
-    registered = []
     valid = {"(a)\n", "(b)\n", "(ns app)\n"}
 
     def check(verb, arg, *, root, timeout_s):
@@ -100,24 +99,27 @@ def extension(monkeypatch, tmp_path):
 
     (tmp_path / "deps.edn").write_text("{}\n")
     monkeypatch.setattr(bridge, "call", check)
-    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: tmp_path)
-    monkeypatch.setattr(vis, "state", {})
-    monkeypatch.setattr(vis.extension, "register", registered.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    return registered[0]
+    monkeypatch.setattr(vis.context, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        vis.context, "workspace_files", lambda: list(tmp_path.glob("*"))
+    )
+    namespace = runpy.run_path(
+        str(Path(__file__).resolve().parents[1] / "extension.py")
+    )
+    return namespace["extension"].to_declaration()
 
 
 def test_hook_repairs_a_file_only_after_the_block(extension, tmp_path):
     path = tmp_path / "core.clj"
     path.write_text("(a)\n")
-    before, after = extension.op_hooks
+    before, after = extension["op_hooks"]
     call = {"op": "py3", "args": [{"code": "pass"}], "result": {}}
-    before.fn(call)
+    before["fn"](call)
     path.write_text("(b\n")
     assert path.read_text() == "(b\n"
-    after.fn(call)
+    after["fn"](call)
+    context = extension["ctx"]()
     assert path.read_text() == "(b)\n"
-    context = extension.ctx()
     assert "clojure_syntax_errors" not in context
     assert context["clojure_syntax_repairs"]
 
@@ -125,10 +127,10 @@ def test_hook_repairs_a_file_only_after_the_block(extension, tmp_path):
 def test_hook_keeps_an_unrepairable_write_visible(extension, tmp_path):
     path = tmp_path / "core.clj"
     path.write_text("(a)\n")
-    before, after = extension.op_hooks
+    before, after = extension["op_hooks"]
     call = {"op": "py3", "args": [], "result": {}}
-    before.fn(call)
+    before["fn"](call)
     path.write_text("(a]\n")
-    after.fn(call)
+    after["fn"](call)
     assert path.read_text() == "(a]\n"
-    assert extension.ctx()["clojure_syntax_errors"]
+    assert extension["ctx"]()["clojure_syntax_errors"]
