@@ -7,8 +7,9 @@ JSON request per line in, one answer per line out.
 One process serves one project directory, and it stays alive. Each nREPL it
 starts is its child, so a REPL from one call is still there for the next call.
 The process holds its own stdin open, so it also outlives a sandbox restart: the
-next Python process attaches to it under the same shell id. Only `stop` and the
-end of the session end it, and every REPL it owns stops with it.
+next Python process attaches to it under the same shell id. `stop`, the end of
+the session and the idle limit of `vis_lang_interface.runtime` end it, and every
+REPL it owns stops with it.
 
 The process gives each verb a lane. Calls in one lane wait for each other, and
 calls in different lanes run at the same time: a lint or a format does not wait
@@ -221,10 +222,20 @@ def project_environment(boot):
     Args:
         boot: The boot directory.
 
+    The idle limit of every language runtime reaches the library as its own
+    two limits: a REPL stops when no eval or test used it for that long, and the
+    process ends when no request came for that long and no REPL is live.
+
     Returns:
         The environment delta for the project's process.
     """
-    return {**boot_environment(boot), "CLJ_CONFIG": user_configuration()}
+    idle_s = max(0, int(runtime.IDLE_LIMIT_S))
+    return {
+        **boot_environment(boot),
+        "CLJ_CONFIG": user_configuration(),
+        "VIS_LANG_CLOJURE_IDLE_MINUTES": str(-(-idle_s // 60)),
+        "VIS_CLJ_REPL_IDLE_MS": str(idle_s * 1000),
+    }
 
 
 MACOS_STUB = "/usr/bin/java"

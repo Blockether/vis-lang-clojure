@@ -20,6 +20,13 @@ def test_a_call_names_the_project_and_its_owner(fake):
     assert request["session"] == bridge.SESSION
 
 
+# The process and its REPLs outlived every call: one JVM stayed for hours.
+def test_the_project_process_gets_the_shared_idle_limit(tmp_path):
+    environment = bridge.project_environment(str(tmp_path))
+    assert environment["VIS_LANG_CLOJURE_IDLE_MINUTES"] == "15"
+    assert environment["VIS_CLJ_REPL_IDLE_MS"] == "900000"
+
+
 def test_one_process_serves_a_project(fake):
     first = bridge.process_for(fake.cwd)
     bridge.call("ping", root=fake.cwd)
