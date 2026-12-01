@@ -3,7 +3,7 @@
 import logging
 
 from blockether import vis
-from vis_lang_interface import presentation, prompt
+from vis_lang_interface import presentation
 from vis_lang_interface.syntax import SyntaxGuard
 
 from vis_lang_clojure.bridge import grantable, shared_paths, toolchain_paths
@@ -113,28 +113,12 @@ _repl_eval_activity = presentation.activity(
 extension.method(tag="mutation", activity=_repl_eval_activity)(ClojureTools.repl_eval)
 
 
-PROMPT = prompt.routing(
-    "Clojure",
-    "clj",
-    (
-        "format_code",
-        "lint_code",
-        "run_tests",
-        "repl_start",
-        "repl_status",
-        "repl_connect",
-        "repl_eval",
-        "repl_stop",
-    ),
-    notes=(
-        "`clj.repl_eval` needs a REPL from `clj.repl_start` or `clj.repl_connect`.",
-        "`clj.run_tests` uses the code that a live REPL loaded: first reload changed namespaces"
-        " with `(require ... :reload)`, or stop the REPL. `coverage=True` adds each file's gaps.",
-        "`clj.lint_code` also reports reflection warnings. `clj.format_code` writes files only"
-        " with `is_written=True`.",
-    ),
-    tools=ClojureTools,
-)
+PROMPT = """- Clojure format, lint and test -> use these verbs, not shell.
+- Format -> clj.format_code (`is_written=True` to write).
+- Lint -> clj.lint_code (includes reflection warnings).
+- Test -> clj.run_tests (`coverage=True` lists gaps per file). With a live REPL, reload changed namespaces with `(require ... :reload)` or stop it first.
+- Evaluate -> clj.repl_eval after clj.repl_start or clj.repl_connect.
+- REPL stays alive between calls -> clj.repl_status to check, clj.repl_stop to end."""
 
 # Keeps the files the Clojure reader reads parseable, across Python writes.
 GUARD = SyntaxGuard(
