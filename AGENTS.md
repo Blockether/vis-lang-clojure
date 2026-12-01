@@ -5,7 +5,7 @@ Clojure tools for Vis: Clojars library and Python extension.
 ## Invariants
 
 - Only `extension/extension.py` mentions Vis. Vis has no Clojure contract.
-- `cli.clj` uses JSON lines; its wire contract serves installed extensions (`cli_test.clj`, `test_bridge.py`).
+- `cli.clj` uses JSON lines: `{"id","verb","root","session","op","arg"}` in, `{"id","ok","result"|"error"}` out (`cli_test.clj`, `test_bridge.py`).
 - `reader.py` and `_jregex.py` match Clojure's reader and Java's `Pattern` (`test_reader.py`, `verdicts_test.clj`).
 - Reflection warnings are errors for native image support (`reflection_test.clj` detects them).
 - Own, reap and report each REPL or test JVM.
@@ -17,7 +17,7 @@ Clojure tools for Vis: Clojars library and Python extension.
 - Change the CLI contract -> update both sides and their tests.
 - Change the version -> update `VERSION`, `extension/extension.py`, `extension/pyproject.toml` and `LIBRARY_VERSION` in `extension/src/vis_lang_clojure/bridge.py`. Publish the jar to Clojars before the extension.
 - Add a reader or regex case -> add it in `extension/tests/fixtures/` and run the JVM tests.
-- Run a `*_test.cljs` claimed by `shadow-cljs.edn` -> use its shadow-cljs build; otherwise use the project's runner, not `clojure -M:test`.
+- Run a `*_test.cljs` claimed by `shadow-cljs.edn` -> use its shadow-cljs build (`shadow_cljs.clj`); otherwise use the project's runner, not `clojure -M:test`.
 - Judge shadow-cljs results -> require a full printed summary with at least one test and no failures or errors, not only exit status (`test_runner_test.clj`).
 
 ## Commands
