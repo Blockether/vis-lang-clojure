@@ -1133,3 +1133,32 @@
                (expect (str/includes? refused "repl_start"))
                (expect (str/includes? refused "repl_stop")))
              (finally (.destroy proc) (swap! manager-processes dissoc ["sess-env" dir]))))))
+
+(defdescribe
+  idle-reaping-test
+  (it "reaps a REPL untouched for the limit"
+      (expect (= [["s" "/a"]]
+                 (rm/stale-repls {["s" "/a"] {:last-touch 1000} ["s" "/b"] {:last-touch 9500}}
+                                 10001
+                                 9000
+                                 false)))
+      (expect (= [["s" "/a"]] (rm/stale-repls {["s" "/a"] {:started-at 0}} 9001 9000 false))))
+  ;; Regression: a test or eval that ran longer than the limit lost its REPL.
+  (it "reaps nothing while a call uses a REPL"
+      (expect (empty? (rm/stale-repls {["s" "/a"] {:last-touch 0}} 99999 9000 true))))
+  (it "counts the end of a call as use"
+      (let [processes
+            (deref #'rm/processes)
+
+            before
+            @processes]
+
+        (try (swap! processes assoc ["idle-test" "/x"] {:last-touch 0})
+             (expect (= :done
+                        (rm/call-in-use (fn []
+                                          (expect (= 1 @(deref #'rm/in-use)))
+                                          :done))))
+             (expect (zero? @(deref #'rm/in-use)))
+             (expect (< (- (host/now-ms) (get-in @processes [["idle-test" "/x"] :last-touch]))
+                        5000))
+             (finally (reset! processes before))))))

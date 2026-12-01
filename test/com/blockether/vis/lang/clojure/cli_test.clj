@@ -347,4 +347,20 @@
                    (expect (false? (cli/idle? quiet 999 1000 false)))
                    (expect (false? (cli/idle? (assoc quiet :busy 1) 5000 1000 false)))
                    (expect (false? (cli/idle? quiet 5000 1000 true)))
-                   (expect (false? (cli/idle? quiet 5000 nil false))))))
+                   (expect (false? (cli/idle? quiet 5000 nil false)))))
+             ;; Regression: an attached REPL kept the process alive for ever.
+             (it "counts only the REPLs that it started as live"
+                 (let [sessions
+                       (deref #'cli/sessions)
+
+                       before
+                       @sessions]
+
+                   (try (reset! sessions #{"idle-s"})
+                        (with-redefs [repl-manager/session-repls (fn [_]
+                                                                   [{:id "a" :external? true}])]
+                          (expect (false? (#'cli/live-repls?))))
+                        (with-redefs [repl-manager/session-repls (fn [_]
+                                                                   [{:id "m"}])]
+                          (expect (true? (#'cli/live-repls?))))
+                        (finally (reset! sessions before))))))

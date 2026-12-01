@@ -979,29 +979,49 @@
 
 (defonce ^:private reaper (atom nil))
 
+(defonce ^:private idle-lock (Object.))
+
+(defonce ^:private in-use
+  ;; Calls that can use a REPL now. The reaper stops nothing while one runs.
+  (atom 0))
+
+(defn call-in-use
+  "Call `f`, which can use a REPL for a long time. The reaper stops no REPL while `f`
+   runs, and each REPL counts as used when `f` ends."
+  [f]
+  (locking idle-lock (swap! in-use inc))
+  (try (f)
+       (finally (locking idle-lock
+                  (let [now (host/now-ms)]
+                    (swap! processes update-vals #(assoc % :last-touch now)))
+                  (swap! in-use dec)))))
+
+(defn stale-repls
+  "The `[session-id dir]` keys of `processes` untouched for `limit-ms` at `now`. None
+   while a call is in use."
+  [processes now limit-ms busy?]
+  (when-not busy?
+    (for [[k info]
+          processes
+
+          :let [t
+                (long (or (:last-touch info) (:started-at info) 0))]
+          :when (> (- (long now) t) (long limit-ms))]
+
+      k)))
+
 (defn- reap-idle!
   "Stop every managed REPL untouched for `idle-reap-ms`. Best-effort per entry —
    one wedged stop never blocks reaping the rest. The session's resource mirror
    self-prunes once `stop!` drops the process (its `:alive-fn` flips to false)."
   []
   (when (pos? (long @idle-reap-ms))
-    (let [now
-          (host/now-ms)
-
-          stale
-          (for [[[sid dir] info]
-                @processes
-
-                ;; Only REPLs vis SPAWNED are in here; attachments are the user's own
-                ;; processes and are never reaped, only detached on request.
-                :let [t
-                      (long (or (:last-touch info) (:started-at info) 0))]
-                :when (> (- now t) (long @idle-reap-ms))]
-
-            [sid dir])]
-
-      (doseq [[sid dir] stale]
-        (try (stop! sid dir) (catch Throwable _ nil))))))
+    ;; Only REPLs vis SPAWNED are in `processes`; attachments are the user's own
+    ;; processes and are never reaped, only detached on request.
+    (locking idle-lock
+      (let [stale (stale-repls @processes (host/now-ms) @idle-reap-ms (pos? (long @in-use)))]
+        (doseq [[sid dir] stale]
+          (try (stop! sid dir) (catch Throwable _ nil)))))))
 
 (defn- ensure-reaper!
   "Lazily start the ONE daemon thread that idle-reaps managed REPLs. Idempotent;

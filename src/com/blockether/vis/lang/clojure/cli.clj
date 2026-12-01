@@ -173,7 +173,10 @@
     (let [request (.take queue)]
       (when-not (identical? ::closed request)
         (try (swap! activity update :busy inc)
-             (write-answer! writer (handle request))
+             (write-answer! writer
+                            (if (= "repl" (get lanes (str (get request "verb"))))
+                              (repl-manager/call-in-use #(handle request))
+                              (handle request)))
              (catch Throwable e
                (.println System/err
                          (str "vis-lang-clojure: no answer for request " (get request "id")
@@ -220,8 +223,12 @@
       (.join thread))))
 
 (defn- live-repls?
+  "Whether a REPL that this process started still runs. An attached REPL is not
+   counted: it is the user's own process, and the end of this process only detaches it."
   []
-  (boolean (some #(seq (try (repl-manager/session-repls %) (catch Throwable _ nil))) @sessions)))
+  (boolean (some #(seq (remove :external?
+                         (try (repl-manager/session-repls %) (catch Throwable _ nil))))
+                 @sessions)))
 
 (defn- watch-idle!
   "End the process when [[idle?]] says so. The shutdown hook then stops every REPL."
