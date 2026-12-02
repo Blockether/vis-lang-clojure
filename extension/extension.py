@@ -18,7 +18,7 @@ from vis_lang_clojure.tools import (
 extension = vis.Extension(
     name="vis-lang-clojure",
     description="Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
-    version="2.0.1",
+    version="2.0.2",
     alias="clj",
 )
 
