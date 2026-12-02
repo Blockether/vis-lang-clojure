@@ -7,8 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from blockether import vis
-from vis_lang_interface import ToolMissing, ToolRun, ToolTimeout
+from vis_lang_interface import ToolMissing, ToolRun, ToolTimeout, process
 
 from vis_lang_clojure import bridge, jail
 
@@ -68,7 +67,7 @@ def test_a_kept_process_is_found_with_strict_shell_attach(fake, monkeypatch):
 
     try:
         with monkeypatch.context() as patched:
-            patched.setattr(vis.Shell, "attach", attach)
+            patched.setattr(process.bash_entity(), "attach", attach)
             assert bridge.serves(fake.cwd)
     finally:
         bridge.process_for(fake.cwd)
