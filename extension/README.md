@@ -13,6 +13,25 @@ Install the [Clojure CLI](https://clojure.org/guides/install_clojure) and put it
 `PATH`. The first tool call fetches the library from Clojars. Syntax checks and repairs do not
 need the CLI or the JDK. Use Vis 0.8.0 or later.
 
+## Runtimes
+
+Use `vis-agent set runtime python` or `vis-agent set runtime babashka` before you
+install the extension. Vis installs the implementation for that runtime. Both
+implementations use the Clojure CLI and a JDK. The Babashka implementation does
+not use Python.
+
+In a Babashka session, for example, run:
+
+```clojure
+(clj/run-tests {:paths ["test/app/core_test.clj::adds"]})
+```
+
+Both runtimes check delimiters before `repl_eval`. The Python implementation
+also checks changed Clojure files through its edit hooks. Babashka does not run
+these hooks. Use a version of Vis that supports Clojure and JDK read grants
+for Babashka extension processes. An alternate `VIS_LANG_CLOJURE_COMMAND` must
+also handle the `repl-check` request before Babashka can evaluate REPL code.
+
 ## Use in `py3`
 
 | Tool | Purpose |
@@ -56,3 +75,8 @@ clojure -M:test
 cd extension
 uv run --with pytest --with pyright==1.1.414 pytest tests -q
 ```
+
+From `extension/babashka/`, run `bb test` for the Babashka tests. Set
+`VIS_CLOJURE_BB_JVM_TESTS=1` to also test the released Clojure library. To run
+the contract schema check, set `VIS_CONTRACT_SCHEMA_DIR` to the Vis schema
+directory and add `--with jsonschema` to the `uv run` command.
