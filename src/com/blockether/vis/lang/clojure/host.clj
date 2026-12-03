@@ -13,12 +13,13 @@
            (java.time Instant ZoneOffset)
            (java.time.format DateTimeFormatter)))
 
-(def RUN_TESTS_TIMEOUT_MS
-  "The budget for ONE test run — ten minutes, shared by the nREPL path and the owned
-   CLI process so a single deadline covers a cold start (JVM boot, namespace loading,
-   compilation) and the run itself. Overrunning it is reported as a STRUCTURED result —
-   the wedged REPL, the killed process, the output that did arrive — never as an opaque
-   kill, so the number says when we stop believing the suite will finish."
+(def ^:dynamic RUN_TESTS_TIMEOUT_MS
+  "The budget for ONE test run — ten minutes unless the call sends its own `timeout_ms`
+   (`clj-test-fn` binds it), shared by the nREPL path and the owned CLI process so a
+   single deadline covers a cold start (JVM boot, namespace loading, compilation) and
+   the run itself. Overrunning it is reported as a STRUCTURED result — the wedged REPL,
+   the killed process, the output that did arrive — never as an opaque kill, so the
+   number says when we stop believing the suite will finish."
   600000)
 
 (defn now-ms

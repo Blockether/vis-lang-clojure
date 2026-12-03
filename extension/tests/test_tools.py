@@ -258,6 +258,7 @@ def test_a_test_run_reads_singular_keywords_as_their_lists(tools):
         "vars": ["my.app-test/adds"],
         "namespaces": ["my.app-test"],
         "aliases": ["dev"],
+        "timeout_ms": 885_000,
     }
 
 
@@ -387,7 +388,20 @@ def test_a_run_carries_its_selection_to_the_library(tools):
         "exclude": ["slow"],
         "aliases": ["dev", "test"],
         "build": "app",
+        "timeout_ms": 885_000,
     }
+
+
+# Session 0cda7bd9-d55b-43e0-97ad-a0c033c2247c: `clj.run_tests(timeout_s=3000)`
+# stopped the full suite after the ten minutes of the Clojure side.
+@pytest.mark.parametrize(
+    ("timeout_s", "timeout_ms"), [(3000, 2_985_000), (900, 885_000), (60, 54_000)]
+)
+def test_a_test_run_gives_its_timeout_to_the_clojure_side(tools, timeout_s, timeout_ms):
+    clj, fake = tools
+    fake.answer("test", {"total": 1, "selected": 1, "is_pass": True})
+    clj.run_tests(cwd=fake.cwd, timeout_s=timeout_s)
+    assert fake.sent("test")["arg"]["timeout_ms"] == timeout_ms
 
 
 def test_one_bare_string_is_one_item_for_every_list_argument(tools):
@@ -417,6 +431,7 @@ def test_one_bare_string_is_one_item_for_every_list_argument(tools):
         "include": ["integration"],
         "exclude": ["slow"],
         "aliases": ["dev"],
+        "timeout_ms": 885_000,
     }
 
 
@@ -1049,6 +1064,7 @@ def test_run_tests_with_coverage_reports_files_branches_and_gaps(tools):
     assert fake.sent("test")["arg"] == {
         "paths": ["test"],
         "coverage": {"prefixes": ["a."]},
+        "timeout_ms": 885_000,
     }
     assert (result.total, result.is_passed) == (2, True)
     measured = result.coverage

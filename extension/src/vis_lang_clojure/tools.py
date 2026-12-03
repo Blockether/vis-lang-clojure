@@ -63,6 +63,10 @@ SYNTAX_SUFFIXES = (".clj", ".cljs", ".cljc", ".cljx", ".bb", ".edn")
 # formats the same code again at its end, so the wait is not lost.
 SHOWN_FORMAT_TIMEOUT_S = 10.0
 
+# Most seconds of a test call that the Clojure side keeps to stop the run and
+# answer with its output, so the caller gets the timeout result and not a bare wait.
+TEST_ANSWER_MARGIN_S = 15.0
+
 
 def _has_repl(root):
     """True when the live process for `root` runs a REPL. It never starts one."""
@@ -504,6 +508,8 @@ class ClojureTools:
             arg["build"] = build
         if coverage:
             arg["coverage"] = {"prefixes": list(string_list(prefixes))}
+        margin = min(TEST_ANSWER_MARGIN_S, timeout_s / 10)
+        arg["timeout_ms"] = max(1, int((timeout_s - margin) * 1000))
         env = call_env()
         if env:
             arg["env"] = env

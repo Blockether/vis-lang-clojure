@@ -1081,7 +1081,10 @@
                      :coverage (when-let [c (get arg "coverage")]
                                  {:prefixes (if (map? c) (->str-vec (get c "prefixes")) [])})
                      ;; Variables a `before` op hook added to this call; nil unsets one.
-                     :env (not-empty (get arg "env")))
+                     :env (not-empty (get arg "env"))
+                     ;; The caller's budget for the run; the default budget without one.
+                     :timeout-ms (let [t (get arg "timeout_ms")]
+                                   (when (and (number? t) (pos? (double t))) (long t))))
         :else (throw (ex-info "run_tests expects a path string, or a dict with a \"paths\" key"
                               {:type :clj/bad-args
                                :got arg
@@ -2598,27 +2601,23 @@
                (str "run_tests found no test namespaces (*_test.clj / *_test.cljc / *_test.cljs) "
                     "anywhere under the workspace root"))
              {:type :clj/bad-args :got arg}))))
-     (let [result
-           (cond
-             ;; ClojureScript: the project's shadow-cljs build, shelled. There is no
-             ;; JVM path to fall back to.
-             cljs? (run-via-shadow eff-root nses norm)
-             ;; A REPL this session already keeps up for the project — the fast inner
-             ;; loop. It reloads only the namespaces it RUNS, so production Vars the
-             ;; caller edited stay as that REPL holds them (`repl_eval` `:reload`, or
-             ;; stop the REPL and let the clean JVM run it).
-             port (run-via-repl eff-root nses sel port)
-             ;; The default: the build tool's own test command, in a clean JVM.
-             :else (run-via-cli eff-root norm))
+     (binding [host/RUN_TESTS_TIMEOUT_MS (or (:timeout-ms norm) host/RUN_TESTS_TIMEOUT_MS)]
+       (let [result (cond
+                      ;; ClojureScript: the project's shadow-cljs build, shelled. There is no
+                      ;; JVM path to fall back to.
+                      cljs? (run-via-shadow eff-root nses norm)
+                      ;; A REPL this session already keeps up for the project — the fast inner
+                      ;; loop. It reloads only the namespaces it RUNS, so production Vars the
+                      ;; caller edited stay as that REPL holds them (`repl_eval` `:reload`, or
+                      ;; stop the REPL and let the clean JVM run it).
+                      port (run-via-repl eff-root nses sel port)
+                      ;; The default: the build tool's own test command, in a clean JVM.
+                      :else (run-via-cli eff-root norm))
+             result (recover-if-unusable eff-root norm result)
+             result' (if (and (get result "error")
+                              (str/includes? (get result "error") "Could not locate lazytest/core"))
+                       (run-via-cli eff-root norm)
+                       result)]
 
-           result
-           (recover-if-unusable eff-root norm result)
-
-           result'
-           (if (and (get result "error")
-                    (str/includes? (get result "error") "Could not locate lazytest/core"))
-             (run-via-cli eff-root norm)
-             result)]
-
-       (host/success {:result (assoc (note-unapplied-aliases (:aliases norm) result')
-                                "language" "clojure")})))))
+         (host/success {:result (assoc (note-unapplied-aliases (:aliases norm) result')
+                                  "language" "clojure")}))))))

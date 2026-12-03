@@ -204,6 +204,28 @@
                     (fn [root]
                       (expect (= root (:root (run-capturing root {"paths" ["test"]}))))))))
 
+(defdescribe clj-test-fn-timeout-test
+             ;; Session 0cda7bd9-d55b-43e0-97ad-a0c033c2247c: `clj.run_tests(timeout_s=3000)`
+             ;; stopped a full suite after the fixed ten minutes.
+             (it "gives the caller's timeout_ms to the run, and the default budget without it"
+                 (with-project
+                   (assoc thing-test-file "deps.edn" "{}")
+                   (fn [root]
+                     (let [budget
+                           (fn [arg]
+                             (let [seen (atom nil)]
+                               (with-redefs [repl-manager/live-repl-for-dir (constantly nil)
+                                             com.blockether.vis.lang.clojure.test-runner/run-via-cli
+                                             (fn [_root _norm]
+                                               (reset! seen host/RUN_TESTS_TIMEOUT_MS)
+                                               {"mode" "cli"})]
+
+                                 (tr/clj-test-fn {:workspace/root root :session-id "sid"} arg)
+                                 @seen)))]
+                       (expect (= 2985000 (budget {"paths" ["test"] "timeout_ms" 2985000})))
+                       (expect (= 600000 (budget {"paths" ["test"]})))
+                       (expect (= 600000 (budget {"paths" ["test"] "timeout_ms" -1}))))))))
+
 ;; PATHS are the primary selector — clj-test-fn is WHERE a file becomes a
 ;; namespace — and a call that names the NAMESPACE itself resolves through the
 ;; same translation.
