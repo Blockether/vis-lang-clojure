@@ -99,21 +99,8 @@ def _babashka(root):
     bb = shutil.which("bb")
     if not bb:
         pytest.skip("Install Babashka to test both runtimes.")
-    args = [bb]
-    classpath = "src:resources:test:test-resources"
-    if library := os.environ.get("VIS_LANG_INTERFACE_BB_SRC"):
-        args += ["--config", os.devnull]
-        classpath += os.pathsep + library
     child = subprocess.run(
-        [
-            *args,
-            "-cp",
-            classpath,
-            "-m",
-            "vis-lang-clojure.core-test",
-            "parity",
-            str(root),
-        ],
+        [bb, "test", "parity", str(root)],
         cwd=ROOT / "babashka",
         check=True,
         capture_output=True,

@@ -5,4 +5,4 @@
  :paths ["src" "resources"]
  :tasks {test {:extra-paths ["test" "test-resources"]
                :requires ([vis-lang-clojure.core-test :as test])
-               :task (test/-main)}}}
+               :task (apply test/-main *command-line-args*)}}}
