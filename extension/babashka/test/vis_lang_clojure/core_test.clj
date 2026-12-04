@@ -13,9 +13,9 @@
 (defn- json-key [k] (if (keyword? k) (str/replace (name k) "-" "_") k))
 
 (defn- fixtures [] (json/parse-string (slurp "../tests/fixtures/tool_parity.json")))
-(def ^:private declared-tools
-  (into {} (map (fn [{:keys [id fn]}] [(name id) fn]))
-        (get-in (load-file "extension.bb") [:vis/extension :tools])))
+(load-file "extension.bb")
+(defn- tool-fn [tool]
+  (ns-resolve 'vis-lang-clojure.extension (symbol (name (keyword-option tool)))))
 
 (defn- run-case
   [root {:strs [tool options positional answers failures repair]}]
@@ -68,8 +68,8 @@
                     bridge/served
                     (constantly [])]
 
-        (let [outcome (try {:result (apply (get declared-tools tool)
-                                           (concat positional [(update-keys options keyword-option)]))}
+        (let [outcome (try {:result (apply (tool-fn tool)
+                                      (concat positional [(update-keys options keyword-option)]))}
                            (catch Exception e {:error (ex-message e)}))]
           (assoc outcome :requests @requests))))))
 
