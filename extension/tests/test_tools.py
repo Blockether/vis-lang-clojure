@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from blockether import vis
 from vis_lang_interface import Diagnostic
+from vis_lang_interface.testing import assert_methods
 
 from vis_lang_clojure import bridge
 from vis_lang_clojure.tools import ClojureTools, _check_syntax
@@ -975,7 +976,7 @@ def test_the_entrypoint_guards_patches_and_python_writes(monkeypatch, tmp_path):
 def test_every_tool_owns_an_activity_and_an_evaluation_shows_its_code(monkeypatch):
     module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     methods = module["extension"].to_declaration()["symbols"][0]["methods"]
-    assert all(method["activity"]["label"][:1].isupper() for method in methods)
+    assert_methods(methods)
     activity = module["_repl_eval_activity"]
     running = activity.render(phase="start", args=(), kwargs={"code": "(+ 1 2)"})
     assert (running.headline, running.summary) == (
