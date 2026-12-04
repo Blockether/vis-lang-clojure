@@ -13,11 +13,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
-        with:
-          repository: Blockether/vis
-          ref: e7ad56a1d4926476ae7ce4acfe70025c874927ca
-          path: .vis-engine
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
