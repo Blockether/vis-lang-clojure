@@ -15,7 +15,7 @@
 (defn- fixtures [] (json/parse-string (slurp "../tests/fixtures/tool_parity.json")))
 (load-file "extension.bb")
 (defn- tool-fn [tool]
-  (ns-resolve 'vis-lang-clojure.extension (symbol (name (keyword-option tool)))))
+  (ns-resolve 'vis-lang-clojure.extension (symbol (str "clj--" (name (keyword-option tool))))))
 
 (defn- run-case
   [root {:strs [tool options positional answers failures repair]}]

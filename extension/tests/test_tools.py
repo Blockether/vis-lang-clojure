@@ -1,6 +1,5 @@
 """Every tool answers the contract shape, from what the library reported."""
 
-import runpy
 from pathlib import Path
 
 import pytest
@@ -893,13 +892,9 @@ def test_draft_switch_targets_live_clojure_project_for_every_tool(
     assert fake.sent("repl")["root"] == str(roots[0].resolve())
 
 
-def _entrypoint():
-    return runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))[
-        "extension"
-    ].to_declaration()
-
-
-def test_entrypoint_binds_the_live_sdk_workspace_root(tmp_path, monkeypatch):
+def test_entrypoint_binds_the_live_sdk_workspace_root(
+    tmp_path, monkeypatch, load_entry
+):
     # Blockether/vis#280: the exposed methods must use the workspace of each call.
     roots = (tmp_path / "source", tmp_path / "draft")
     for root in roots:
@@ -915,32 +910,35 @@ def test_entrypoint_binds_the_live_sdk_workspace_root(tmp_path, monkeypatch):
         return {"text": args["code"]}
 
     monkeypatch.setattr(bridge, "call", format_source)
-    methods = _entrypoint()["symbols"][0]["methods"]
-    formatter = next(method for method in methods if method["name"] == "format_code")
+    _, callbacks = load_entry()["extension"]._declaration()
+    formatter = callbacks["tool:clj.format_code"]
     for root in roots:
         current["root"] = root
-        formatter["fn"](source="x\n")
+        formatter(source="x\n")
     assert [Path(root) for root in seen] == [root.resolve() for root in roots]
 
 
-def test_lint_and_test_runs_report_as_checks(monkeypatch):
+def test_lint_and_test_runs_report_as_checks(monkeypatch, load_entry):
     tags = {
-        method["name"]: method["tag"]
-        for method in _entrypoint()["symbols"][0]["methods"]
+        method["id"]: method["tag"]
+        for method in load_entry()["extension"].to_declaration()["groups"][0]["methods"]
     }
     assert (tags["lint_code"], tags["run_tests"]) == ("verification", "verification")
     assert "check_syntax" not in tags
     assert tags["format_code"] == "mutation"
 
 
-def test_syntax_check_is_not_exported_or_advertised(monkeypatch):
-    extension = _entrypoint()
-    members = extension["symbols"][0]["methods"]
-    assert "clj.check_syntax" not in {member["name"] for member in members}
-    assert "check_syntax" not in extension["prompt"]
+def test_syntax_check_is_not_exported_or_advertised(monkeypatch, load_entry):
+    module = load_entry()
+    extension = module["extension"].to_declaration()
+    members = extension["groups"][0]["methods"]
+    assert "check_syntax" not in {member["id"] for member in members}
+    assert "check_syntax" not in module["extension"]._bind_reply()["prompt"]
 
 
-def test_the_entrypoint_guards_patches_and_python_writes(monkeypatch, tmp_path):
+def test_the_entrypoint_guards_patches_and_python_writes(
+    monkeypatch, tmp_path, load_entry
+):
     calls = []
     (tmp_path / "deps.edn").write_text("{}\n")
     path = tmp_path / "core.clj"
@@ -951,32 +949,37 @@ def test_the_entrypoint_guards_patches_and_python_writes(monkeypatch, tmp_path):
     monkeypatch.setattr(
         vis.context, "workspace_files", lambda: list(tmp_path.glob("*"))
     )
-    extension = _entrypoint()
-    assert [(tuple(hook["ops"]), hook["phase"]) for hook in extension["op_hooks"]] == [
+    module = load_entry()
+    extension = module["extension"].to_declaration()
+    assert [(tuple(hook["ops"]), hook["phase"]) for hook in extension["hooks"]] == [
         (("py3",), "before"),
         (("py3",), "after"),
     ]
-    assert callable(extension["ctx"])
-    guard = getattr(extension["ctx"], "__self__")
+    assert "context" in module["extension"]._bind_reply()["bound"]
+    guard = module["GUARD"]
     assert guard.key == "clojure_syntax_errors"
     assert all(
         guard.covers(f"src/a{suffix}") for suffix in (".clj", ".cljs", ".cljc", ".edn")
     )
     assert not guard.covers("src/a.py")
-    before, after = extension["op_hooks"]
+    _, callbacks = module["extension"]._declaration()
+    rows = module["extension"]._package.normalized["hooks"]
+    before, after = [callbacks[row["handler"]] for row in rows]
     block = {"op": "py3", "args": [], "result": {}}
-    before["fn"](block)
+    before(block)
     path.write_text("(a]\n")
-    after["fn"](block)
+    after(block)
     assert guard.ctx()["clojure_syntax_errors"]
     # The reader runs in Python, so a syntax check never starts the JVM bridge.
     assert calls == []
 
 
-def test_every_tool_owns_an_activity_and_an_evaluation_shows_its_code(monkeypatch):
-    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    methods = module["extension"].to_declaration()["symbols"][0]["methods"]
-    assert_methods(methods)
+def test_every_tool_owns_an_activity_and_an_evaluation_shows_its_code(
+    monkeypatch, load_entry
+):
+    module = load_entry()
+    methods = module["extension"].to_declaration()["groups"][0]["methods"]
+    assert_methods([dict(row, name=row["id"]) for row in methods])
     activity = module["_repl_eval_activity"]
     running = activity.render(phase="start", args=(), kwargs={"code": "(+ 1 2)"})
     assert (running.headline, running.summary) == (
@@ -1003,11 +1006,13 @@ def test_every_tool_owns_an_activity_and_an_evaluation_shows_its_code(monkeypatc
     ]
 
 
-def test_a_running_evaluation_shows_the_code_as_its_result_does(tools, monkeypatch):
+def test_a_running_evaluation_shows_the_code_as_its_result_does(
+    tools, monkeypatch, load_entry
+):
     # User report 2026-10-30: a running clj.repl_eval showed the code as typed, then
     # the result showed it formatted, so the code changed shape when the call ended.
     clj, fake = tools
-    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
+    module = load_entry()
     activity = module["_repl_eval_activity"]
 
     def shown():

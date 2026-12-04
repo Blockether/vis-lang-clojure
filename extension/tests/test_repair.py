@@ -1,7 +1,6 @@
 """Keep structural repair separate from full Clojure reader validation."""
 
 import json
-import runpy
 from pathlib import Path
 
 import pytest
@@ -83,7 +82,7 @@ def test_a_lost_closer_stays_with_the_opener_that_the_edit_added():
 
 
 @pytest.fixture
-def extension(monkeypatch, tmp_path):
+def extension(monkeypatch, tmp_path, load_entry):
     valid = {"(a)\n", "(b)\n", "(ns app)\n"}
 
     def check(verb, arg, *, root, timeout_s):
@@ -103,23 +102,26 @@ def extension(monkeypatch, tmp_path):
     monkeypatch.setattr(
         vis.context, "workspace_files", lambda: list(tmp_path.glob("*"))
     )
-    namespace = runpy.run_path(
-        str(Path(__file__).resolve().parents[1] / "extension.py")
-    )
-    return namespace["extension"].to_declaration()
+    package = load_entry()["extension"]
+    _, callbacks = package._declaration()
+    normalized = package._package.normalized
+    return {
+        "hooks": [callbacks[row["handler"]] for row in normalized["hooks"]],
+        "ctx": callbacks[normalized["context"]["handler"]],
+    }
 
 
 def test_hook_repairs_a_file_only_after_the_block(extension, tmp_path):
     path = tmp_path / "core.clj"
     path.write_text("(a)\n")
-    before, after = extension["op_hooks"]
+    before, after = extension["hooks"]
     call = {"op": "py3", "args": [{"code": "pass"}], "result": {}}
-    before["fn"](call)
+    before(call)
     path.write_text("(b\n")
     assert path.read_text() == "(b\n"
-    after["fn"](call)
+    after(call)
     # The next block waits for repair. Context only waits for a short time.
-    before["fn"](call)
+    before(call)
     context = extension["ctx"]()
     assert path.read_text() == "(b)\n"
     assert "clojure_syntax_errors" not in context
@@ -129,11 +131,11 @@ def test_hook_repairs_a_file_only_after_the_block(extension, tmp_path):
 def test_hook_keeps_an_unrepairable_write_visible(extension, tmp_path):
     path = tmp_path / "core.clj"
     path.write_text("(a)\n")
-    before, after = extension["op_hooks"]
+    before, after = extension["hooks"]
     call = {"op": "py3", "args": [], "result": {}}
-    before["fn"](call)
+    before(call)
     path.write_text("(a]\n")
-    after["fn"](call)
+    after(call)
     assert path.read_text() == "(a]\n"
-    before["fn"](call)
+    before(call)
     assert extension["ctx"]()["clojure_syntax_errors"]

@@ -2,7 +2,6 @@
 
 import json
 import os
-import runpy
 import shutil
 import subprocess
 from dataclasses import fields, is_dataclass
@@ -22,25 +21,22 @@ def _contract():
 
 
 def _schema_dir():
-    location = os.environ.get("VIS_CONTRACT_SCHEMA_DIR")
+    location = os.environ.get("VIS_CONTRACT_DIR")
     if not location:
-        pytest.skip("Set VIS_CONTRACT_SCHEMA_DIR to the Vis contract schema directory.")
+        pytest.skip("Set VIS_CONTRACT_DIR to the Vis contract schema directory.")
     return Path(location)
 
 
-def test_catalog_matches_python_registration():
-    declaration = runpy.run_path(str(ROOT / "extension.py"))[
-        "extension"
-    ].to_declaration()
-    registered = {
-        row["name"]: row["tag"] for row in declaration["symbols"][0]["methods"]
-    }
+def test_catalog_matches_python_registration(load_entry):
+    extension = load_entry()["extension"]
+    declaration, callbacks = extension._declaration()
     catalog = _contract()
-    assert {row["id"]: row["tag"] for row in catalog["tools"]} == registered
-    assert len(catalog["tools"]) == len(registered) == 8
-    assert catalog["prompts"]["python"] == declaration["prompt"]
+    assert catalog == declaration
+    ids = {f"tool:clj.{row['id']}" for row in catalog["groups"][0]["methods"]}
+    assert ids == {id for id in callbacks if id.startswith("tool:")}
+    assert len(ids) == 8
     for implementation in catalog["implementations"].values():
-        assert (ROOT / implementation["entry"]).is_file()
+        assert (ROOT / implementation.partition("#")[0]).is_file()
 
 
 def test_contract_schema():
@@ -111,7 +107,7 @@ def _babashka(root):
 
 
 def _validator():
-    if not os.environ.get("VIS_CONTRACT_SCHEMA_DIR"):
+    if not os.environ.get("VIS_CONTRACT_DIR"):
         return None
     jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads((_schema_dir() / "language-result.json").read_text())
@@ -131,7 +127,10 @@ def test_babashka_and_python_return_the_same_json(tmp_path, monkeypatch):
     examples = json.loads((ROOT / "tests/fixtures/tool_parity.json").read_text())
     found = _babashka(root)
     assert len(found) == len(examples)
-    refs = {tool["id"]: tool["result"]["$ref"] for tool in _contract()["tools"]}
+    refs = {
+        tool["id"]: tool["result"]["$ref"]
+        for tool in _contract()["groups"][0]["methods"]
+    }
     validate = _validator()
     for example, actual in zip(examples, found, strict=True):
         expected = _python(example, root, monkeypatch)

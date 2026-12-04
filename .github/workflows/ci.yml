@@ -48,6 +48,11 @@ jobs:
         working-directory: extension
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: Blockether/vis
+          ref: e7ad56a1d4926476ae7ce4acfe70025c874927ca
+          path: .vis-engine
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
@@ -66,6 +71,8 @@ jobs:
         run: uv run --with ruff ruff check .
       - name: Run the tests
         run: uv run --with pytest --with pyright==1.1.414 pytest tests -q
+        env:
+          VIS_CONTRACT_DIR: ${{ github.workspace }}/.vis-engine/packages/vis-contract/resources/vis-contract/schema
 
   versions:
     name: One version everywhere
@@ -78,7 +85,7 @@ jobs:
           declared=$(tr -d '[:space:]' < VERSION)
           package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('extension/pyproject.toml').read_text())['project']['version'])")
           library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION = \"([^\"]+)\"', pathlib.Path('extension/src/vis_lang_clojure/bridge.py').read_text()).group(1))")
-          registered=$(python3 -c "import re,pathlib;print(re.search('version=\"([^\"]+)\"', pathlib.Path('extension/extension.py').read_text()).group(1))")
+          registered=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
           contract=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
           babashka=$(python3 -c 'import re,pathlib;print(re.search(r"version \"([^\"]+)\"", pathlib.Path("extension/babashka/src/vis_lang_clojure/bridge.clj").read_text()).group(1))')
           for found in "$package" "$library" "$registered" "$contract" "$babashka"; do

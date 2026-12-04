@@ -2,7 +2,6 @@
 
 import json
 import os
-import runpy
 import sys
 from pathlib import Path
 
@@ -603,22 +602,17 @@ def test_a_grant_the_host_would_refuse_is_left_out(tmp_path, monkeypatch):
     ) == (str(tool),)
 
 
-def _declared():
-    """Compile the declaration that the host reads."""
-    namespace = runpy.run_path(
-        str(Path(__file__).resolve().parents[1] / "extension.py")
-    )
-    return namespace["extension"].to_declaration()
-
-
-def test_the_toolchain_is_read_only_and_the_caches_are_writable(tmp_path, monkeypatch):
+def test_the_toolchain_is_read_only_and_the_caches_are_writable(
+    tmp_path, monkeypatch, load_entry
+):
     clojure = _program(tmp_path / "bin" / "clojure")
     monkeypatch.delenv("JAVA_HOME", raising=False)
     monkeypatch.setenv("PATH", str(clojure.parent))
     monkeypatch.setenv("MAVEN_LOCAL_REPO", str(tmp_path / "m2"))
     monkeypatch.setenv("GITLIBS", str(tmp_path / "gitlibs"))
     monkeypatch.setenv("CLJ_CONFIG", str(tmp_path / "no-configuration"))
-    grants = _declared()["grants"]
+    grants = load_entry()["extension"]._bind_reply()["grants"]
+    assert all(Path(grant["path"]).exists() for grant in grants)
     assert [(str(grant["path"]), grant["mode"]) for grant in grants] == [
         (str(clojure), "read"),
         (str(tmp_path / "m2"), "read_write"),

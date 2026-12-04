@@ -1,6 +1,7 @@
 """Vis entrypoint. The tools themselves live in vis_lang_clojure."""
 
 import logging
+from pathlib import Path
 
 from blockether import vis
 from vis_lang_interface import presentation
@@ -15,12 +16,7 @@ from vis_lang_clojure.tools import (
     _check_syntax,
 )
 
-extension = vis.Extension(
-    name="vis-lang-clojure",
-    description="Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
-    version="2.0.2",
-    alias="clj",
-)
+extension = vis.Extension()
 
 
 def _bind(
@@ -28,7 +24,6 @@ def _bind(
     label,
     build,
     *,
-    tag: vis.types.ToolTag = "observation",
     show_start=True,
     describe=None,
 ):
@@ -37,7 +32,6 @@ def _bind(
         ClojureTools,
         name,
         extension.method(
-            tag=tag,
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
             ),
@@ -65,26 +59,22 @@ _bind(
     "format_code",
     "Format Clojure code",
     lambda result: presentation.format_presentation("Format Clojure code", result),
-    tag="mutation",
     show_start=False,
 )
 _bind(
     "lint_code",
     "Lint Clojure code",
     lambda result: presentation.lint_presentation("Lint Clojure code", result),
-    tag="verification",
 )
 _bind(
     "run_tests",
     "Run Clojure tests",
     lambda result: presentation.test_presentation("Run Clojure tests", result),
-    tag="verification",
 )
 _bind(
     "repl_start",
     "Start Clojure REPL",
     lambda result: presentation.session_presentation("Start Clojure REPL", result),
-    tag="mutation",
 )
 _bind(
     "repl_status",
@@ -96,21 +86,19 @@ _bind(
     "repl_stop",
     "Stop Clojure REPL",
     lambda result: presentation.session_presentation("Stop Clojure REPL", result),
-    tag="mutation",
     show_start=False,
 )
 _bind(
     "repl_connect",
     "Attach to Clojure REPL",
     lambda result: presentation.session_presentation("Attach to Clojure REPL", result),
-    tag="mutation",
 )
 _repl_eval_activity = presentation.activity(
     "Evaluate in Clojure REPL",
     lambda result: presentation.repl_presentation("Evaluate in Clojure REPL", result),
     describe=_evaluated_code,
 )
-extension.method(tag="mutation", activity=_repl_eval_activity)(ClojureTools.repl_eval)
+extension.method(activity=_repl_eval_activity)(ClojureTools.repl_eval)
 
 
 PROMPT = """- Clojure format, lint and test -> use these verbs, not shell.
@@ -126,11 +114,13 @@ GUARD = SyntaxGuard(
 )
 
 # Vis gives these paths only to this extension's own processes.
+# Bind can grant a cache only after the directory exists.
 for path in toolchain_paths():
     extension.grant(
         path, reason="Run the JDK and the Clojure CLI for the Clojure tools."
     )
 for path in grantable(shared_paths(), existing=False):
+    Path(path).mkdir(parents=True, exist_ok=True)
     extension.grant(
         path,
         "read_write",
@@ -142,5 +132,6 @@ extension.expose(
     name="clj",
 )
 extension.prompt = PROMPT
-extension.ctx = GUARD.ctx
-GUARD.register_hooks(extension)
+extension.callback("context")(GUARD.ctx)
+extension.hook(id="before_block")(GUARD.before_block)
+extension.hook(id="after_edit")(GUARD.after_edit)
