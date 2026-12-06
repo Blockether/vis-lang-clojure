@@ -49,7 +49,7 @@ from vis_lang_interface.process import attach_shell, call_env
 
 from vis_lang_clojure import jail
 
-LIBRARY_VERSION = "2.0.2"
+LIBRARY_VERSION = "2.1.0"
 """Release of `com.blockether/vis-lang-clojure` this glue speaks to."""
 
 _LOG = logging.getLogger(__name__)

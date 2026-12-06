@@ -1,12 +1,12 @@
 [project]
 name = "vis-lang-clojure"
-version = "2.0.2"
+version = "2.1.0"
 description = "Clojure tools for Vis: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL."
 keywords = ["language-tools", "development"]
 requires-python = ">=3.12"
 dependencies = [
   "vis-agent>=0.8.0",
-  "vis-lang-interface @ git+https://github.com/Blockether/vis-lang-interface@40e5ed7f3aa1963b90330cf8173e4ca7962ea3a3",
+  "vis-lang-interface @ git+https://github.com/Blockether/vis-lang-interface@ed4a333bfcd89c00cf66e7959b2884dd12961693",
 ]
 
 [tool.vis]
