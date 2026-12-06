@@ -1,7 +1,6 @@
 """Vis entrypoint. The tools themselves live in vis_lang_clojure."""
 
 import logging
-from pathlib import Path
 
 from blockether import vis
 from vis_lang_interface import presentation
@@ -114,13 +113,12 @@ GUARD = SyntaxGuard(
 )
 
 # Vis gives these paths only to this extension's own processes.
-# Bind can grant a cache only after the directory exists.
+# Bind can request access to existing caches, but cannot create them.
 for path in toolchain_paths():
     extension.grant(
         path, reason="Run the JDK and the Clojure CLI for the Clojure tools."
     )
-for path in grantable(shared_paths(), existing=False):
-    Path(path).mkdir(parents=True, exist_ok=True)
+for path in grantable(shared_paths()):
     extension.grant(
         path,
         "read_write",

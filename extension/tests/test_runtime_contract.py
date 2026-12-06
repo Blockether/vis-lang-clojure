@@ -39,6 +39,34 @@ def test_catalog_matches_python_registration(load_entry):
         assert (ROOT / implementation.partition("#")[0]).is_file()
 
 
+def test_bind_does_not_create_shared_caches(load_entry, tmp_path, monkeypatch):
+    existing = tmp_path / "existing-cache"
+    existing.mkdir()
+    missing = tmp_path / "missing-cache"
+    monkeypatch.setenv("MAVEN_LOCAL_REPO", str(existing))
+    monkeypatch.setenv("GITLIBS", str(missing))
+    mkdir = Path.mkdir
+
+    def confined_mkdir(path, *args, **kwargs):
+        if path in (existing, missing):
+            raise PermissionError(f"Cannot write to {path} during bind")
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", confined_mkdir)
+    extension = load_entry()["extension"]
+    contract, _ = extension._declaration()
+    cache_grants = {
+        row["path"]: row["mode"] for row in extension._bind_reply()["grants"]
+    }
+    assert cache_grants[str(existing)] == "read_write"
+    assert str(missing) not in cache_grants
+    assert any(
+        row["path"] == "${workspace}" and row["mode"] == "read_write"
+        for row in contract["grants"]
+    )
+    assert not missing.exists()
+
+
 def test_contract_schema():
     directory = _schema_dir()
     jsonschema = pytest.importorskip("jsonschema")

@@ -9,7 +9,7 @@
             [vis-lang-interface.runtime :as runtime]
             [vis.extension :as vis]))
 
-(def ^:private version "2.1.0")
+(def ^:private version "2.1.1")
 (def ^:private boot-timeout 300)
 (def ^:private default-timeout 900)
 (def ^:private processes (atom {}))

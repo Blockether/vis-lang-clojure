@@ -608,8 +608,10 @@ def test_the_toolchain_is_read_only_and_the_caches_are_writable(
     clojure = _program(tmp_path / "bin" / "clojure")
     monkeypatch.delenv("JAVA_HOME", raising=False)
     monkeypatch.setenv("PATH", str(clojure.parent))
-    monkeypatch.setenv("MAVEN_LOCAL_REPO", str(tmp_path / "m2"))
-    monkeypatch.setenv("GITLIBS", str(tmp_path / "gitlibs"))
+    for name, directory in (("MAVEN_LOCAL_REPO", "m2"), ("GITLIBS", "gitlibs")):
+        cache = tmp_path / directory
+        cache.mkdir()
+        monkeypatch.setenv(name, str(cache))
     monkeypatch.setenv("CLJ_CONFIG", str(tmp_path / "no-configuration"))
     grants = load_entry()["extension"]._bind_reply()["grants"]
     assert all(Path(grant["path"]).exists() for grant in grants)

@@ -1,7 +1,7 @@
 {
   "contract_version": 2,
   "name": "vis-lang-clojure",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
   "category": "tools",
   "alias": "clj",
@@ -17,6 +17,13 @@
     "SDKMAN_DIR"
   ],
   "tools": [],
+  "grants": [
+    {
+      "path": "${workspace}",
+      "mode": "read_write",
+      "reason": "Check and repair Clojure source files."
+    }
+  ],
   "implementations": {
     "babashka": "babashka/extension.bb#vis-lang-clojure.extension",
     "python": "extension.py"
