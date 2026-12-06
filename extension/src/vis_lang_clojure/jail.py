@@ -306,5 +306,11 @@ def prepared(command, boot):
     Raises:
         ToolMissing: There is no shell to run the preamble.
     """
-    shell = tool_path("sh", "A POSIX shell is required to start Clojure.")
+    # The installed worker has no PATH. Its SDK starts this system shell in
+    # the child jail, not in the worker itself.
+    shell = (
+        "/bin/sh"
+        if "VIS_EXTENSION_EXECUTABLES" in os.environ
+        else tool_path("sh", "A POSIX shell is required to start Clojure.")
+    )
     return (shell, preamble(boot), *command)

@@ -1,7 +1,7 @@
 {
   "contract_version": 2,
   "name": "vis-lang-clojure",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
   "category": "tools",
   "alias": "clj",
@@ -15,6 +15,16 @@
     "JAVA_HOME",
     "SDKMAN_CANDIDATES_DIR",
     "SDKMAN_DIR"
+  ],
+  "executables": [
+    {
+      "name": "java",
+      "reason": "Run the Clojure tools on the host JDK."
+    },
+    {
+      "name": "clojure",
+      "reason": "Resolve the Clojure tools library."
+    }
   ],
   "tools": [],
   "grants": [

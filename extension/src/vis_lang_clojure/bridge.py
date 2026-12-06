@@ -28,6 +28,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import itertools
+import json
 import logging
 import os
 import re
@@ -49,7 +50,7 @@ from vis_lang_interface.process import attach_shell, call_env
 
 from vis_lang_clojure import jail
 
-LIBRARY_VERSION = "2.1.1"
+LIBRARY_VERSION = "2.1.2"
 """Release of `com.blockether/vis-lang-clojure` this glue speaks to."""
 
 _LOG = logging.getLogger(__name__)
@@ -85,12 +86,16 @@ class ClojureStopped(ClojureError):
     """The process died before it answered, so there is no answer to report."""
 
 
+def approved_program(name):
+    """The absolute path of an executable that Vis reviewed at installation."""
+    return json.loads(os.environ.get("VIS_EXTENSION_EXECUTABLES", "{}")).get(name)
+
+
 def boot_directory():
     """Where the library's classpath is resolved — never the project.
 
-    Vis' own state directory holds it. A confined tool can write only to its
-    workspace and to that directory. A boot area under `~/.cache` is outside
-    both, so a resolution run there never starts.
+    A package worker uses its writable scratch. Other hosts use the Vis state
+    directory.
 
     Returns:
         A stable directory, created when it is missing. Nothing writes a
@@ -98,9 +103,16 @@ def boot_directory():
         coordinate. Its `.cpcache` makes every later boot a cache read instead
         of a download.
     """
-    base = os.environ.get("VIS_HOME", "").strip() or os.path.join(
-        os.path.expanduser("~"), ".vis"
-    )
+    if approved_program("java"):
+        base = session_scratch()
+        if not base:
+            raise ClojureError(
+                "Vis did not provide writable scratch for the Clojure worker."
+            )
+    else:
+        base = os.environ.get("VIS_HOME", "").strip() or os.path.join(
+            os.path.expanduser("~"), ".vis"
+        )
     directory = os.path.join(base, "lang", "vis-lang-clojure", LIBRARY_VERSION)
     os.makedirs(directory, exist_ok=True)
     return directory
@@ -109,14 +121,14 @@ def boot_directory():
 def maven_repository():
     """The Maven repository a confined run shares with the person's own tools.
 
-    `MAVEN_LOCAL_REPO` names it when the machine keeps one elsewhere. Otherwise
-    it is the usual `~/.m2/repository`. Sharing it makes a confined run cheap.
-    The library, its linter and a project's own dependencies are already there.
-    Whatever one run downloads, the next run finds.
+    Package workers keep their cache in writable scratch. Other hosts use
+    `MAVEN_LOCAL_REPO`, or `~/.m2/repository` when it is not set.
 
     Returns:
         The repository directory.
     """
+    if approved_program("java"):
+        return os.path.join(boot_directory(), "maven")
     override = os.environ.get("MAVEN_LOCAL_REPO", "").strip()
     return override or os.path.join(os.path.expanduser("~"), ".m2", "repository")
 
@@ -125,8 +137,10 @@ def git_libraries():
     """Where dependencies fetched from git are cached, shared for that reason.
 
     Returns:
-        The cache directory `GITLIBS` names, else the ordinary `~/.gitlibs`.
+        The worker cache, `GITLIBS`, or the ordinary `~/.gitlibs`.
     """
+    if approved_program("java"):
+        return os.path.join(boot_directory(), "gitlibs")
     override = os.environ.get("GITLIBS", "").strip()
     return override or os.path.join(os.path.expanduser("~"), ".gitlibs")
 
@@ -166,6 +180,8 @@ def shared_paths():
     Returns:
         The directories to grant, as a tuple.
     """
+    if approved_program("java"):
+        return ()
     configuration = user_configuration()
     if os.path.isdir(configuration):
         return (maven_repository(), git_libraries(), configuration)
@@ -232,7 +248,9 @@ def project_environment(boot):
     idle_s = max(0, int(runtime.IDLE_LIMIT_S))
     return {
         **boot_environment(boot),
-        "CLJ_CONFIG": user_configuration(),
+        "CLJ_CONFIG": os.path.join(boot, "config")
+        if approved_program("java")
+        else user_configuration(),
         "VIS_LANG_CLOJURE_IDLE_MINUTES": str(-(-idle_s // 60)),
         "VIS_CLJ_REPL_IDLE_MS": str(idle_s * 1000),
     }
@@ -292,6 +310,8 @@ def java_command():
     Raises:
         ToolMissing: There is no JDK to run.
     """
+    if java := approved_program("java"):
+        return java
     command = os.environ.get("JAVA_CMD", "").strip()
     if command:
         found = shutil.which(command)
@@ -367,6 +387,19 @@ def toolchain_paths():
     Returns:
         The paths to grant read access to, as a tuple.
     """
+    java = approved_program("java")
+    clojure = approved_program("clojure")
+    if java and clojure:
+        # The worker cannot inspect these directories. The receipt gives real
+        # executable paths, including Homebrew's versioned install directory.
+        prefix = os.path.dirname(os.path.dirname(clojure))
+        library = (
+            prefix
+            if "/Cellar/clojure/" in prefix
+            else os.path.join(prefix, "lib", "clojure")
+        )
+        jdk = os.path.dirname(os.path.dirname(java))
+        return grantable((java, jdk, clojure, library), existing=False)
     found = []
     try:
         java = java_command()
@@ -417,7 +450,7 @@ def library_classpath(refresh=False):
     with _CLASSPATH_LOCK:
         if _CLASSPATH and not refresh:
             return _CLASSPATH
-        clojure = tool_path(
+        clojure = approved_program("clojure") or tool_path(
             "clojure", "Install it from https://clojure.org/guides/install_clojure."
         )
         boot = boot_directory()
@@ -434,6 +467,7 @@ def library_classpath(refresh=False):
                 cwd=boot,
                 env=boot_environment(boot),
                 timeout_s=BOOT_TIMEOUT_S,
+                read_write=[boot] if approved_program("java") else (),
             )
         except ToolTimeout:
             _LOG.warning(
@@ -527,12 +561,14 @@ class Process:
         # The process serves ONE project, and it resolves that project's own
         # dependencies for the test runs and REPLs it starts. The declared grants
         # give it the shared caches and the person's own Clojure configuration.
+        boot = boot_directory()
         self.live = runtime.start(
             self.command,
             cwd=self.root,
-            env=project_environment(boot_directory()),
+            env=project_environment(boot),
             name="clojure",
             shell_id=shell_id(self.root),
+            read_write=[boot] if approved_program("java") else (),
         )
 
     @property

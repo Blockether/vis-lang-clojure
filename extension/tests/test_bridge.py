@@ -395,7 +395,7 @@ def test_a_resolution_asks_for_no_grant_of_its_own(tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, "run", recorded)
     monkeypatch.setattr(bridge, "_CLASSPATH", None)
     assert bridge.library_classpath(refresh=True) == "/jars/library.jar"
-    assert "read_write" not in asked
+    assert not asked["read_write"]
 
 
 def test_a_project_process_reads_the_person_s_configuration(tmp_path, monkeypatch):
@@ -415,7 +415,7 @@ def test_a_project_process_reads_the_person_s_configuration(tmp_path, monkeypatc
     monkeypatch.setenv("CLJ_CONFIG", "/srv/clojure")
     monkeypatch.setattr(bridge.runtime, "start", recorded)
     bridge.Process(tmp_path / "project", ("java", "-cp", "library.jar"))
-    assert "read_write" not in started
+    assert not started["read_write"]
     assert started["env"]["CLJ_CONFIG"] == "/srv/clojure"
     assert started["env"]["GITLIBS"] == bridge.git_libraries()
     assert started["env"][jail.REPOSITORY_VARIABLE] == bridge.maven_repository()
@@ -518,6 +518,47 @@ def _program(path):
     path.write_text("#!/bin/sh\nexit 0\n")
     path.chmod(0o755)
     return path
+
+
+def test_package_bridge_uses_approved_programs_and_worker_scratch(
+    tmp_path, monkeypatch
+):
+    scratch = tmp_path / "scratch"
+    java = tmp_path / "jdk" / "bin" / "java"
+    prefix = tmp_path / "homebrew" / "Cellar" / "clojure" / "1.12"
+    clojure = prefix / "bin" / "clojure"
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("VIS_HOME", str(tmp_path / "host-state"))
+    monkeypatch.setenv(
+        "VIS_EXTENSION_EXECUTABLES",
+        json.dumps({"java": str(java), "clojure": str(clojure)}),
+    )
+    monkeypatch.setattr(
+        bridge, "call_env", lambda: {"VIS_SESSION_TMPDIR": str(scratch)}
+    )
+    monkeypatch.setattr(bridge, "_CLASSPATH", None)
+    submitted = {}
+
+    def run(command, **options):
+        submitted.update(command=command, **options)
+        return ToolRun(command, 0, "/jars/library.jar", "", 1)
+
+    monkeypatch.setattr(bridge, "run", run)
+    assert bridge.toolchain_paths() == (
+        str(java),
+        str(java.parent.parent),
+        str(clojure),
+        str(prefix),
+    )
+    assert bridge.library_classpath() == "/jars/library.jar"
+    assert submitted["command"][0] == "/bin/sh"
+    assert submitted["command"][2] == str(clojure)
+    boot = Path(submitted["cwd"])
+    assert boot.is_relative_to(scratch)
+    assert submitted["read_write"] == [str(boot)]
+    assert submitted["env"]["JAVA_CMD"] == str(java)
+    assert submitted["env"][jail.REPOSITORY_VARIABLE] == str(boot / "maven")
+    assert not (tmp_path / "host-state").exists()
 
 
 def test_a_linked_jdk_is_granted_as_linked_and_as_resolved(tmp_path, monkeypatch):
