@@ -6,8 +6,7 @@
    Clofidence records those reports. A coverage run adds both to the project's own
    test command through one extra deps.edn alias, `:vis-coverage`. A Lazytest hook
    in that alias writes the recorded forms as EDN, because the test JVM has no JSON
-   library. This process then turns them into the `vis-coverage/1` JSON report that
-   `graphify crap` reads:
+   library. This process then turns them into the `vis-coverage/1` JSON report:
 
        {\"format\": \"vis-coverage/1\", \"tool\": \"clofidence\", \"prefixes\": [...],
         \"forms\": [{\"file\": \"app/core.clj\", \"ns\": \"app.core\", \"line\": 3,

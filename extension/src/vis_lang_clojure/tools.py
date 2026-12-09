@@ -483,7 +483,7 @@ class ClojureTools:
         a deps.edn Lazytest runner and JVM tests. The result's `coverage` gives
         each file's covered expressions and branches, and its gaps: the code
         and the branches that never ran. The run also writes
-        `target/coverage/clofidence.json`, which `graphify crap` reads.
+        `target/coverage/clofidence.json`.
 
         The tests get the variables that a `before` op hook on `clj.run_tests`
         adds with `hooks.env`. A live REPL is reused only when it was started
