@@ -68,8 +68,9 @@
                     bridge/served
                     (constantly [])]
 
-        (let [outcome (try {:result (apply (tool-fn tool)
+        (let [outcome (try {:result @(apply (tool-fn tool)
                                       (concat positional [(update-keys options keyword-option)]))}
+                           (catch java.util.concurrent.ExecutionException e {:error (ex-message (ex-cause e))})
                            (catch Exception e {:error (ex-message e)}))]
           (assoc outcome :requests @requests))))))
 

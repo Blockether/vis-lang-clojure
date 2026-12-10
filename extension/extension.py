@@ -2,6 +2,8 @@
 
 import logging
 
+from functools import wraps
+
 from blockether import vis
 from vis_lang_interface import presentation
 from vis_lang_interface.syntax import SyntaxGuard
@@ -18,6 +20,19 @@ from vis_lang_clojure.tools import (
 extension = vis.Extension()
 
 
+class _Handlers(ClojureTools):
+    """Bindings for the extension worker."""
+
+
+def _async_method(fn):
+    """Wrap the worker entry point, not the library API."""
+    @wraps(fn)
+    async def handler(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    return handler
+
+
 def _bind(
     name,
     label,
@@ -28,13 +43,13 @@ def _bind(
 ):
     """Attach one Activity presentation to a method of ClojureTools."""
     setattr(
-        ClojureTools,
+        _Handlers,
         name,
         extension.method(
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
             ),
-        )(getattr(ClojureTools, name)),
+        )(_async_method(getattr(ClojureTools, name))),
     )
 
 
@@ -97,7 +112,11 @@ _repl_eval_activity = presentation.activity(
     lambda result: presentation.repl_presentation("Evaluate in Clojure REPL", result),
     describe=_evaluated_code,
 )
-extension.method(activity=_repl_eval_activity)(ClojureTools.repl_eval)
+setattr(
+    _Handlers,
+    "repl_eval",
+    extension.method(activity=_repl_eval_activity)(_async_method(ClojureTools.repl_eval)),
+)
 
 
 PROMPT = """- Clojure format, lint and test -> use these verbs, not shell.
@@ -126,7 +145,7 @@ for path in grantable(shared_paths()):
     )
 
 extension.expose(
-    ClojureTools(workspace_root=vis.context.workspace_root),
+    _Handlers(workspace_root=vis.context.workspace_root),
     name="clj",
 )
 extension.prompt = PROMPT

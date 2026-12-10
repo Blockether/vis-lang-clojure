@@ -1,5 +1,6 @@
 """Every tool answers the contract shape, from what the library reported."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -914,7 +915,7 @@ def test_entrypoint_binds_the_live_sdk_workspace_root(
     formatter = callbacks["tool:clj.format_code"]
     for root in roots:
         current["root"] = root
-        formatter(source="x\n")
+        asyncio.run(formatter(source="x\n"))
     assert [Path(root) for root in seen] == [root.resolve() for root in roots]
 
 
