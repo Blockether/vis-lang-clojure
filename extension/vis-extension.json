@@ -5,35 +5,35 @@
   "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
   "category": "tools",
   "alias": "clj",
-  "env": [
-    "VIS_LANG_CLOJURE_COMMAND",
-    "MAVEN_LOCAL_REPO",
-    "GITLIBS",
-    "CLJ_CONFIG",
-    "XDG_CONFIG_HOME",
-    "JAVA_CMD",
-    "JAVA_HOME",
-    "SDKMAN_CANDIDATES_DIR",
-    "SDKMAN_DIR"
-  ],
-  "executables": [
-    {
-      "name": "java",
-      "reason": "Run the Clojure tools on the host JDK."
-    },
-    {
-      "name": "clojure",
-      "reason": "Resolve the Clojure tools library."
+  "permissions": {
+    "files": [
+      {
+        "path": "${workspace}",
+        "mode": "read_write",
+        "reason": "Check and repair Clojure source files."
+      }
+    ],
+    "env": [
+      "VIS_LANG_CLOJURE_COMMAND",
+      "MAVEN_LOCAL_REPO",
+      "GITLIBS",
+      "CLJ_CONFIG",
+      "XDG_CONFIG_HOME",
+      "JAVA_CMD",
+      "JAVA_HOME",
+      "SDKMAN_CANDIDATES_DIR",
+      "SDKMAN_DIR"
+    ],
+    "executables": {
+      "java": {
+        "reason": "Run the Clojure tools on the host JDK."
+      },
+      "clojure": {
+        "reason": "Resolve the Clojure tools library."
+      }
     }
-  ],
+  },
   "tools": [],
-  "grants": [
-    {
-      "path": "${workspace}",
-      "mode": "read_write",
-      "reason": "Check and repair Clojure source files."
-    }
-  ],
   "implementations": {
     "babashka": "babashka/extension.bb#vis-lang-clojure.extension",
     "python": "extension.py"
