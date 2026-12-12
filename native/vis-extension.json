@@ -413,6 +413,25 @@
       "namespace": "clj"
     }
   ],
+  "hooks": [
+    {
+      "handler": "before_block",
+      "id": "before_block",
+      "ops": [
+        "py3"
+      ],
+      "phase": "before"
+    },
+    {
+      "handler": "after_edit",
+      "id": "after_edit",
+      "is_async": true,
+      "ops": [
+        "py3"
+      ],
+      "phase": "after"
+    }
+  ],
   "implementations": {
     "native": {
       "entry": "bin/vis-lang-clojure",
@@ -465,6 +484,9 @@
         "reason": "Read the person's Clojure CLI configuration."
       }
     ]
+  },
+  "prompt": {
+    "handler": "prompt"
   },
   "tools": [],
   "version": "2.1.2"

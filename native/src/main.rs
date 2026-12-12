@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Error, Extension, HandlerFuture, Result, Tool, manifest};
-use vis_lang_clojure_native::{declaration, tools};
+use vis_lang_clojure_native::{declaration, hooks, tools};
 
 /// The namespace every Clojure tool answers under.
 const NAMESPACE: &str = "clj";
@@ -41,14 +41,23 @@ impl Tool for CljTool {
     }
 }
 
-/// The extension: every declared tool and the prompt shown beside them.
+/// The extension: every declared tool, the edit hooks and the prompt beside them.
 fn extension() -> Extension {
-    let prompt = include_str!("prompt.txt");
     declaration::ROWS
         .iter()
-        .fold(Extension::new().prompt(prompt), |extension, row| {
+        .fold(Extension::new(), |extension, row| {
             extension.tool(CljTool { row })
         })
+        .hook("before_block", |cx, _args| {
+            Box::pin(async move { hooks::before_block(cx).await })
+        })
+        .hook("after_edit", |cx, args| {
+            Box::pin(async move {
+                let _ = &args;
+                hooks::after_edit(cx).await
+            })
+        })
+        .prompt_callback(|cx, _facts| Box::pin(async move { hooks::context(cx).await }))
 }
 
 /// The package metadata the manifest is built from.

@@ -3,6 +3,25 @@
   "category": "tools",
   "contract_version": 2,
   "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
+  "hooks": [
+    {
+      "handler": "before_block",
+      "id": "before_block",
+      "ops": [
+        "py3"
+      ],
+      "phase": "before"
+    },
+    {
+      "handler": "after_edit",
+      "id": "after_edit",
+      "is_async": true,
+      "ops": [
+        "py3"
+      ],
+      "phase": "after"
+    }
+  ],
   "implementations": {
     "native": {
       "entry": "bin/vis-lang-clojure",

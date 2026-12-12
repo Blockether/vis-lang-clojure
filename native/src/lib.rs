@@ -2,6 +2,7 @@
 
 pub mod bridge;
 pub mod declaration;
+pub mod hooks;
 pub mod jvm;
 pub mod map;
 pub mod request;

@@ -1,11 +1,11 @@
 //! One Clojure CLI JVM per project, and its JSON-lines protocol.
 //!
-//! The SDK shell service starts a command in the calling session's jail and
-//! supervises it. A started process outlives the call that started it, but the
-//! SDK handle for it cannot be handed to the next call, so this module uses the
-//! same Shell routes the SDK uses and keeps the task id the gateway returned.
-//! No process starts here on its own: the gateway owns the jail, the log and
-//! the exit, and this module only reads and writes one of its tasks.
+//! The SDK shell service starts a command in the calling session's jail and the
+//! gateway supervises it. A started process outlives the call that started it,
+//! but its task borrows that call, so this module keeps the SDK handle and
+//! attaches it to each later call. No process starts here on its own: the
+//! gateway owns the jail, the log and the exit, and this module only talks to
+//! one of its tasks.
 
 use std::{
     collections::BTreeMap,
@@ -19,7 +19,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
-use vis_extension::{CallContext, Error, Result};
+use vis_extension::{CallContext, Error, Result, services::ShellHandle};
 
 use crate::{jvm, wire};
 
@@ -27,16 +27,17 @@ use crate::{jvm, wire};
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
 /// How long a started JVM has to answer its first `ping`.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(300);
-/// How often a running request reads the log again.
-const POLL: Duration = Duration::from_millis(50);
+/// How long one read waits for the process to say more.
+const POLL: Duration = Duration::from_millis(100);
 /// Verbs that change nothing a retry could duplicate.
 const REPEATABLE: [&str; 4] = ["ping", "format", "lint", "repl-check"];
 
-/// A kept JVM of one project, and the log bytes already read.
+/// A kept JVM of one project. The gateway holds the process and its log.
 struct Process {
-    task: String,
-    offset: u64,
-    tail: String,
+    /// Taken out to attach the handle to one call, then kept again.
+    handle: Option<ShellHandle>,
+    /// The name the library gives this session's REPLs.
+    session: String,
 }
 
 static PROCESSES: LazyLock<Mutex<BTreeMap<String, Process>>> =
@@ -52,32 +53,27 @@ pub async fn call(
     op: &str,
     timeout: Duration,
 ) -> Result<Value> {
-    let session = caller(cx).await?;
     let key = root.to_string_lossy().into_owned();
     let mut processes = PROCESSES.lock().await;
     let mut process = match processes.remove(&key) {
-        Some(process) if alive(cx, &session, &process.task).await => process,
-        _ => start(cx, &session, root).await?,
+        Some(mut process) => {
+            if alive(cx, &mut process).await {
+                process
+            } else {
+                start(cx, root).await?
+            }
+        }
+        None => start(cx, root).await?,
     };
     let mut attempt = 0;
     loop {
-        let answer = request(
-            cx,
-            &session,
-            root,
-            &mut process,
-            verb,
-            arg.clone(),
-            op,
-            timeout,
-        )
-        .await;
+        let answer = request(cx, &mut process, root, verb, arg.clone(), op, timeout).await;
         // A JVM that ended took its REPLs with it. A read or a format can run
         // again in a new one; anything else reports what the caller asked.
-        let lost = !alive(cx, &session, &process.task).await;
+        let lost = !alive(cx, &mut process).await;
         if answer.is_err() && lost && REPEATABLE.contains(&verb) && attempt == 0 {
             attempt += 1;
-            process = start(cx, &session, root).await?;
+            process = start(cx, root).await?;
             continue;
         }
         processes.insert(key, process);
@@ -96,58 +92,23 @@ pub async fn forget() {
 }
 
 /// Start one JVM for `root` in the session jail and ping it.
-async fn start(cx: &CallContext, session: &str, root: &Path) -> Result<Process> {
+async fn start(cx: &CallContext, root: &Path) -> Result<Process> {
     let boot = jvm::boot(cx).await?;
     let launch = jvm::launch(cx, &boot, root).await?;
-    let body = json!({
-        "command": launch.command,
-        "args": launch.args,
-        "cwd": launch.cwd.to_string_lossy(),
-        "env": launch.env,
-        "is_stdin_open": true,
-        "is_jailed": true,
-    });
-    let started = gateway(
-        cx,
-        "POST",
-        format!("/v1/sessions/{session}/shell"),
-        None,
-        Some(body),
-    )
-    .await?;
-    let task = started["id"]
-        .as_str()
-        .ok_or(Error::InvalidResult)?
-        .to_owned();
+    let task = jvm::shell(cx, &launch).wait(Some(Duration::ZERO)).await?;
     let mut process = Process {
-        task,
-        offset: 0,
-        tail: String::new(),
+        handle: Some(task.detach()),
+        session: session(cx).await?,
     };
-    request(
-        cx,
-        session,
-        root,
-        &mut process,
-        "ping",
-        json!({}),
-        "",
-        BOOT_TIMEOUT,
-    )
-    .await?;
+    request(cx, &mut process, root, "ping", json!({}), "", BOOT_TIMEOUT).await?;
     Ok(process)
 }
 
 /// Send one request and wait for its answer.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one JSON line: a caller, a project, its process and its verb"
-)]
 async fn request(
     cx: &CallContext,
-    session: &str,
-    root: &Path,
     process: &mut Process,
+    root: &Path,
     verb: &str,
     arg: Value,
     op: &str,
@@ -163,10 +124,7 @@ async fn request(
         ("id".to_owned(), json!(id)),
         ("verb".to_owned(), json!(verb)),
         ("root".to_owned(), json!(root.to_string_lossy())),
-        (
-            "session".to_owned(),
-            json!(format!("vis-lang-clojure-{session}")),
-        ),
+        ("session".to_owned(), json!(process.session)),
         ("arg".to_owned(), arg),
     ]);
     if !op.is_empty() {
@@ -176,39 +134,33 @@ async fn request(
         "{}\n",
         serde_json::to_string(&Value::Object(line)).map_err(|_| Error::BadArguments)?
     );
-    gateway(
-        cx,
-        "POST",
-        format!("/v1/sessions/{session}/shell/{}/input", process.task),
-        None,
-        Some(json!({"text": text, "is_enter": false, "is_last": false})),
-    )
-    .await?;
     let deadline = Instant::now() + timeout;
+    let task = take(process)?.attach(cx);
+    let sent = task.send(text, false).await;
+    process.handle = Some(task.detach());
+    sent?;
     loop {
-        let page = gateway(
-            cx,
-            "GET",
-            format!("/v1/sessions/{session}/shell/{}/log", process.task),
-            Some(format!("start={}&max_pages=all", process.offset)),
-            None,
-        )
-        .await?;
-        if let Some(out) = page.get("out").and_then(Value::as_str) {
-            process.tail.push_str(out);
-            process.offset = page
-                .get("next_offset")
-                .and_then(Value::as_u64)
-                .unwrap_or(process.offset + out.len() as u64);
-        }
-        if let Some(answer) = wire::take_answer(&mut process.tail, &id) {
+        let mut task = take(process)?.attach(cx);
+        let left = deadline.saturating_duration_since(Instant::now());
+        let read = task.wait(Some(left.min(POLL))).await;
+        let running = task.is_running();
+        let exit = task.returncode();
+        let logs = task.logs().await;
+        process.handle = Some(task.detach());
+        read?;
+        if let Some(answer) = wire::find_answer(&logs?, &id) {
             return reply(answer);
         }
-        let ended = page.get("is_eof").and_then(Value::as_bool).unwrap_or(false);
-        if ended && let Some(code) = page.get("exit") {
+        if !running {
             return Err(Error::fault(
                 "clojure-process-ended",
-                format!("The Clojure process ended before it answered {verb} (exit {code})."),
+                format!(
+                    "The Clojure process ended before it answered {verb} ({}).",
+                    match exit {
+                        Some(code) => format!("exit {code}"),
+                        None => "no exit code".to_owned(),
+                    }
+                ),
                 None,
             ));
         }
@@ -219,7 +171,6 @@ async fn request(
                 None,
             ));
         }
-        tokio::time::sleep(POLL).await;
     }
 }
 
@@ -245,74 +196,33 @@ fn reply(answer: Value) -> Result<Value> {
     Err(Error::fault("clojure-error", said, None))
 }
 
-/// Whether the gateway still runs this task.
-async fn alive(cx: &CallContext, session: &str, task: &str) -> bool {
-    let route = format!("/v1/sessions/{session}/shell/{task}");
-    match gateway(cx, "GET", route, None, None).await {
-        Ok(row) => !matches!(
-            row.get("status").and_then(Value::as_str),
-            Some("exited" | "stopped" | "failed")
-        ),
-        Err(_) => false,
-    }
+/// Whether the gateway still runs this task. It reads the task once, so a
+/// process that ended between two calls is not reused.
+async fn alive(cx: &CallContext, process: &mut Process) -> bool {
+    let Some(handle) = process.handle.take() else {
+        return false;
+    };
+    let mut task = handle.attach(cx);
+    let read = task.wait(Some(Duration::from_millis(1))).await;
+    let running = task.is_running();
+    process.handle = Some(task.detach());
+    read.is_ok() && running
 }
 
-/// The session this worker is bound to.
-async fn caller(cx: &CallContext) -> Result<String> {
+/// The handle kept for this project, ready to attach to the current call.
+fn take(process: &mut Process) -> Result<ShellHandle> {
+    process
+        .handle
+        .take()
+        .ok_or_else(|| Error::fault("clojure-process", "The Clojure process was lost.", None))
+}
+
+/// The session this worker is bound to, as the library names its REPLs.
+async fn session(cx: &CallContext) -> Result<String> {
     let caller: Value = cx.host_call("caller", ()).await?;
     caller
         .get("session_id")
         .and_then(Value::as_str)
-        .map(str::to_owned)
+        .map(|id| format!("vis-lang-clojure-{id}"))
         .ok_or_else(|| Error::fault("clojure-session", "The worker has no session.", None))
-}
-
-/// One Shell route of the bound session, as the gateway answers it.
-async fn gateway(
-    cx: &CallContext,
-    method: &str,
-    route: String,
-    query: Option<String>,
-    body: Option<Value>,
-) -> Result<Value> {
-    let mut frame = Map::from_iter([
-        ("method".to_owned(), json!(method)),
-        ("route".to_owned(), json!(route)),
-    ]);
-    if let Some(query) = query {
-        frame.insert("query".to_owned(), json!(query));
-    }
-    if let Some(body) = body {
-        frame.insert("body_json".to_owned(), body);
-    }
-    let reply: Value = cx
-        .host_call("gateway-request", Value::Object(frame))
-        .await?;
-    let status = reply.get("status").and_then(Value::as_u64).unwrap_or(0);
-    let content = reply
-        .get("content")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let bytes = wire::base64_decode(content).ok_or(Error::InvalidResult)?;
-    let body: Value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResult)?
-    };
-    if (200..300).contains(&status) {
-        return Ok(body);
-    }
-    let error = body.get("error").unwrap_or(&body);
-    let said = error
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or("The gateway refused the Shell request.");
-    Err(Error::fault(
-        error
-            .get("code")
-            .and_then(Value::as_str)
-            .unwrap_or("gateway-error"),
-        said.to_owned(),
-        None,
-    ))
 }

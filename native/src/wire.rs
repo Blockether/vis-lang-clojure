@@ -12,21 +12,13 @@ pub fn request_id(counter: u64, nanos: u128) -> String {
     format!("{nanos:x}-{counter}")
 }
 
-/// Take the answer with `id` out of `tail`, keeping the bytes after it.
+/// The answer with `id` in this text, when the log already holds it.
 ///
-/// Lines that are not that answer are dropped: a request is answered once, and
-/// one worker sends one request at a time to a process.
-pub fn take_answer(tail: &mut String, id: &str) -> Option<Value> {
-    let mut start = 0;
-    while let Some(end) = tail[start..].find('\n') {
-        let line = &tail[start..start + end];
-        if let Some(answer) = answer(line, id) {
-            *tail = tail[start + end + 1..].to_owned();
-            return Some(answer);
-        }
-        start += end + 1;
-    }
-    None
+/// The log keeps every line the process wrote, so a request scans it instead of
+/// keeping a cursor: an answer is named once by its id, and old answers do not
+/// match a new request.
+pub fn find_answer(text: &str, id: &str) -> Option<Value> {
+    text.lines().find_map(|line| answer(line, id))
 }
 
 /// One answer line, when it answers `id`.
@@ -112,31 +104,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_answer_keeps_the_bytes_that_follow_it() {
-        let mut tail = String::new();
-        assert!(take_answer(&mut tail, "a").is_none());
-        tail.push_str(
-            "noise\n{\"id\":\"a\",\"ok\":true,\"result\":{\"ping\":true}}\n{\"id\":\"b\"",
-        );
-        let answer = take_answer(&mut tail, "a").unwrap();
+    fn an_answer_is_found_between_the_lines_the_jvm_prints() {
+        let log = "WARNING: Implicit use\n{\"id\":\"a\",\"ok\":true,\"result\":{\"ping\":true}}\n";
+        let answer = find_answer(log, "a").unwrap();
         assert_eq!(answer["result"]["ping"], serde_json::json!(true));
-        assert_eq!(tail, "{\"id\":\"b\"");
     }
 
     #[test]
     fn another_requests_answer_is_not_ours() {
-        let mut tail = "{\"id\":\"b\",\"ok\":true}\n".to_owned();
-        assert!(take_answer(&mut tail, "a").is_none());
-        assert!(tail.starts_with("{\"id\":\"b\""));
-    }
-
-    #[test]
-    fn an_incomplete_line_waits_for_its_end() {
-        let mut tail = "{\"id\":\"a\",\"ok\":tr".to_owned();
-        assert!(take_answer(&mut tail, "a").is_none());
-        tail.push_str("ue}\n");
-        assert!(take_answer(&mut tail, "a").is_some());
-        assert!(tail.is_empty());
+        assert!(find_answer("{\"id\":\"b\",\"ok\":true}\n", "a").is_none());
+        assert!(find_answer("{\"id\":\"a\",\"ok\":tr", "a").is_none());
+        assert!(find_answer("", "a").is_none());
     }
 
     #[test]

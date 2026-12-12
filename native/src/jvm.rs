@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use vis_extension::services::Shell;
 use vis_extension::{CallContext, Error, Result};
 use vis_lang::run;
 
@@ -84,15 +85,19 @@ pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch
     env.insert("JAVA_CMD".into(), Some(java.clone()));
     let reader = asset(READER)?;
     if cfg!(windows) {
+        // Windows has no `/bin/sh`: the flags the preamble sets become arguments.
+        let mut args = java_flags(boot);
+        args.extend([
+            "-cp".to_owned(),
+            classpath,
+            "-Dclojure.main.report=stderr".to_owned(),
+            "clojure.main".to_owned(),
+            "-e".to_owned(),
+            reader,
+        ]);
         return Ok(Launch {
             command: java,
-            args: vec![
-                "-cp".into(),
-                classpath,
-                "clojure.main".into(),
-                "-e".into(),
-                reader,
-            ],
+            args,
             cwd: root.to_path_buf(),
             env,
         });
@@ -113,6 +118,75 @@ pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch
         cwd: root.to_path_buf(),
         env,
     })
+}
+
+/// The SDK command that starts this JVM in the jail of the calling session.
+pub fn shell<'a>(cx: &'a CallContext, launch: &Launch) -> Shell<'a> {
+    #[cfg(unix)]
+    let mut command = cx.bash(&launch.command);
+    #[cfg(windows)]
+    let mut command = cx.powershell(&launch.command);
+    command = command
+        .args(launch.args.iter().cloned())
+        .cwd(launch.cwd.to_string_lossy())
+        .stdin_open(true);
+    for (name, value) in &launch.env {
+        command = match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    command
+}
+
+/// The flags the unix preamble passes to `java`, as arguments.
+fn java_flags(boot: &Path) -> Vec<String> {
+    let mut args = vec![
+        format!("-Djava.io.tmpdir={}", boot.join("tmp").to_string_lossy()),
+        format!("-Duser.home={}", boot.to_string_lossy()),
+    ];
+    let url = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"]
+        .iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        });
+    if let Some(url) = url {
+        let authority = url
+            .rsplit("://")
+            .next()
+            .unwrap_or(&url)
+            .rsplit('@')
+            .next()
+            .unwrap_or_default();
+        let mut parts = authority
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .splitn(2, ':');
+        let host = parts.next().unwrap_or_default();
+        let port = parts.next().unwrap_or_default();
+        if !host.is_empty() && !port.is_empty() {
+            for scheme in ["http", "https"] {
+                args.push(format!("-D{scheme}.proxyHost={host}"));
+                args.push(format!("-D{scheme}.proxyPort={port}"));
+            }
+            args.push("-Dhttp.nonProxyHosts=localhost|127.0.0.1".to_owned());
+        }
+    }
+    for store in std::fs::read_dir(boot).into_iter().flatten().flatten() {
+        let name = store.file_name().to_string_lossy().into_owned();
+        if name.starts_with("trust-") && name.ends_with(".p12") {
+            args.push(format!(
+                "-Djavax.net.ssl.trustStore={}",
+                store.path().to_string_lossy()
+            ));
+            args.push("-Djavax.net.ssl.trustStoreType=PKCS12".to_owned());
+            args.push("-Djavax.net.ssl.trustStorePassword=changeit".to_owned());
+        }
+    }
+    args
 }
 
 /// The variables the JVM and the Clojure CLI need inside the jail.
@@ -295,6 +369,17 @@ mod tests {
             Some(IDLE_MINUTES.to_string())
         );
         assert!(env["VIS_LANG_CLOJURE_MAVEN_REPO"].is_some());
+    }
+
+    #[test]
+    fn the_windows_flags_name_the_scratch_and_the_home() {
+        let flags = java_flags(Path::new("/boot"));
+        assert!(
+            flags
+                .iter()
+                .any(|flag| flag.starts_with("-Djava.io.tmpdir="))
+        );
+        assert!(flags.iter().any(|flag| flag.starts_with("-Duser.home=")));
     }
 
     #[test]

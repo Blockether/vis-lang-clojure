@@ -9,16 +9,22 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use vis_lang_clojure_native::{declaration, map, request, wire};
 
-/// Rounds of each measurement.
-const ROUNDS: u32 = 20_000;
+/// Rounds of a measurement that does `work` items, at least one.
+///
+/// One round costs about as much as one item, so a heavy answer runs fewer
+/// rounds and the whole bench stays under a minute.
+fn rounds(work: u32) -> u32 {
+    (2_000_000 / work.max(1)).clamp(200, 20_000)
+}
 
-fn time<T>(name: &str, mut run: impl FnMut() -> T) {
+fn time<T>(name: &str, work: u32, mut run: impl FnMut() -> T) {
+    let rounds = rounds(work);
     let started = Instant::now();
-    for _ in 0..ROUNDS {
+    for _ in 0..rounds {
         std::hint::black_box(run());
     }
-    let each = started.elapsed() / ROUNDS;
-    println!("{name:<34} {:>9} ns", each.as_nanos());
+    let each = started.elapsed() / rounds;
+    println!("{name:<34} {:>9} ns  ({rounds} rounds)", each.as_nanos());
 }
 
 fn findings(count: usize) -> Value {
@@ -47,12 +53,12 @@ fn main() {
     });
     let row = declaration::row("run_tests").expect("the tool is declared");
     let normalized = declaration::normalize(row, args.clone()).expect("the arguments are typed");
-    time("normalize run_tests", || {
+    time("normalize run_tests", 1, || {
         declaration::normalize(row, args.clone()).expect("typed")
     });
 
     let ask = request::ask("run_tests", &normalized, &request::Plan::default()).expect("asked");
-    time("request run_tests", || {
+    time("request run_tests", 1, || {
         request::ask("run_tests", &normalized, &request::Plan::default()).expect("asked")
     });
     let line = format!(
@@ -68,20 +74,24 @@ fn main() {
     );
     println!("one request line is {} bytes", line.len());
 
-    time("take one answer line", || {
-        let mut tail = format!("noise\n{line}");
-        wire::take_answer(&mut tail, "1").is_none()
+    let log = format!("WARNING: implicit use\n{line}");
+    time("find the answer in the log", 1, || {
+        wire::find_answer(&log, "1").is_some()
     });
 
     let payload = base64(&line);
-    time("decode a gateway reply", || wire::base64_decode(&payload));
-    time("split a configured command", || {
+    time("decode a gateway reply", 1, || {
+        wire::base64_decode(&payload)
+    });
+    time("split a configured command", 1, || {
         wire::split_command("java -Dx=\"a b\" -cp /a:/b")
     });
 
     for count in [1_usize, 100, 1000] {
         let answer = findings(count);
-        time(&format!("map {count} diagnostics"), || map::lint(&answer));
+        time(&format!("map {count} diagnostics"), count as u32, || {
+            map::lint(&answer)
+        });
     }
 
     let formatted = json!({"files": (0..50).map(|index| json!({
@@ -91,7 +101,7 @@ fn main() {
         "after": "(ns a)\n",
         "wrote": true
     })).collect::<Vec<_>>()});
-    time("map 50 formatted files", || {
+    time("map 50 formatted files", 50, || {
         map::format_files(formatted["files"].as_array().expect("rows"), true)
     });
 
