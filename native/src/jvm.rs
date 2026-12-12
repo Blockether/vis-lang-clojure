@@ -285,9 +285,11 @@ mod tests {
 
     #[test]
     fn the_environment_names_the_caches_and_the_scratch() {
-        let env = environment(Path::new("/tmp/boot"));
-        assert_eq!(env["CLJ_CACHE"], Some("/tmp/boot/cpcache".to_owned()));
-        assert_eq!(env["VIS_SESSION_TMPDIR"], Some("/tmp/boot/tmp".to_owned()));
+        let boot = Path::new("/tmp/boot");
+        let under = |name: &str| Some(boot.join(name).to_string_lossy().into_owned());
+        let env = environment(boot);
+        assert_eq!(env["CLJ_CACHE"], under("cpcache"));
+        assert_eq!(env["VIS_SESSION_TMPDIR"], under("tmp"));
         assert_eq!(
             env["VIS_LANG_CLOJURE_IDLE_MINUTES"],
             Some(IDLE_MINUTES.to_string())

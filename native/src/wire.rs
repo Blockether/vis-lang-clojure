@@ -42,43 +42,29 @@ fn answer(line: &str, id: &str) -> Option<Value> {
 }
 
 /// Split a configured command into words, keeping quoted runs whole.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "one loop walks the text: quotes, escapes and word ends"
-)]
 pub fn split_command(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
-    let mut quote: Option<char> = None;
+    let mut open: Option<char> = None;
     let mut started = false;
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
-        if let Some(open) = quote {
-            match ch {
-                ch if ch == open => {
-                    quote = None;
-                    started = true;
-                }
-                '\\' => {
-                    if let Some(next) = chars.next() {
-                        word.push(next);
-                    }
-                }
-                ch => word.push(ch),
-            }
-        } else if ch.is_whitespace() {
-            if started {
-                words.push(std::mem::take(&mut word));
-                started = false;
-            }
-        } else if ch == '"' || ch == '\'' {
-            quote = Some(ch);
+        if open == Some(ch) {
+            open = None;
             started = true;
         } else if ch == '\\' {
             if let Some(next) = chars.next() {
                 word.push(next);
                 started = true;
             }
+        } else if open.is_none() && ch.is_whitespace() {
+            if started {
+                words.push(std::mem::take(&mut word));
+                started = false;
+            }
+        } else if open.is_none() && matches!(ch, '"' | '\'') {
+            open = Some(ch);
+            started = true;
         } else {
             word.push(ch);
             started = true;
