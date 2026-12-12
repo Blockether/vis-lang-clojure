@@ -38,7 +38,7 @@ library from Clojars; Vis grants the extension the Clojure and Maven caches it n
 The REPL stays alive between calls, in the JVM of its own project. Code with unbalanced delimiters
 is repaired before it reaches the REPL when the indentation shows the missing closers, and is not
 evaluated when no repair is safe. Results follow the
-[language contract](https://github.com/Blockether/vis-lang-interface).
+[language contract](https://github.com/Blockether/vis/tree/main/crates/sdk/vis-lang).
 
 ## The library
 

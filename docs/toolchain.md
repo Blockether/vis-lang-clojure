@@ -45,9 +45,10 @@ Most repairs only add missing delimiters. The original text can also prove a nar
 A generic deletion, a retyped delimiter or a change to unrelated code is refused.
 This workflow needs a Vis host that supports repair decisions from operation hooks.
 
-The guard is `SyntaxGuard` from
-[vis-lang-interface](https://github.com/Blockether/vis-lang-interface/blob/main/docs/extension-reference.md#keep-source-files-parseable),
-which describes the shared rules.
+The guard is `hooks::check` in `extension/src/hooks.rs`: it asks the JVM reader, writes a repair
+only when the whole file reads after it, and keeps the rest as a finding for the next prompt. The
+result types are the shared ones from
+[`vis-lang`](https://github.com/Blockether/vis/tree/main/crates/sdk/vis-lang).
 
 ## How it works
 
@@ -71,7 +72,7 @@ tools cannot reach — still formats, lints and tests. The two sides exchange on
 line with each other. The Clojure side
 (`src/com/blockether/vis/lang/clojure/`) runs the language tools.
 The worker maps results to
-[vis-lang-interface](https://github.com/Blockether/vis-lang-interface) types and owns syntax checks and structural repair.
+[`vis-lang`](https://github.com/Blockether/vis/tree/main/crates/sdk/vis-lang) types and owns syntax checks and structural repair.
 
 ## Inside a Vis sandbox
 
