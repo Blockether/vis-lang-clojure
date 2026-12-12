@@ -1,18 +1,18 @@
 # vis-lang-clojure guidance
 
-Clojure tools for Vis: the Clojars library in `src/`, and one Rust extension worker in `native/`.
+Clojure tools for Vis: the Clojars library in `src/`, and one Rust extension worker in `extension/`.
 
 ## Invariants
 
-- `native/src/tools.json` declares the eight tools; `native/vis-extension.json` is generated from
-  `native/src/package.json` by `cargo run --bin vis-lang-clojure -- manifest`. Never edit the
+- `extension/src/tools.json` declares the eight tools; `extension/vis-extension.json` is generated from
+  `extension/src/package.json` by `cargo run --bin vis-lang-clojure -- manifest`. Never edit the
   generated file by hand.
 - Keep result maps on the shared language contract; do not add a local shape.
 - `src/com/blockether/vis/lang/clojure/cli.clj` speaks JSON lines:
   `{"id","verb","root","session","op","arg"}` in, `{"id","ok","result"|"error"}` out. Test it in
-  `test/` and through `native/tests/parity.rs`.
-- `native/src/request.rs` is what each tool asks the library. The fixtures in
-  `test/fixtures/tool_parity.json` and `native/tests/fixtures/tool_parity.json` hold the same cases.
+  `test/` and through `extension/tests/parity.rs`.
+- `extension/src/request.rs` is what each tool asks the library. The fixtures in
+  `test/fixtures/tool_parity.json` and `extension/tests/fixtures/tool_parity.json` hold the same cases.
 - A REPL lives in the JVM of its own project. Every process starts through the SDK shell service, so
   the jail, the log and the exit belong to the gateway.
 - Reflection warnings are errors for native image support (`reflection_test.clj` detects them).
@@ -24,17 +24,17 @@ Clojure tools for Vis: the Clojars library in `src/`, and one Rust extension wor
   the library: the worker asks verb `repl-check` and never re-reads Clojure in Rust. Do not add
   tree-sitter or syntax highlighting.
 - Change the CLI contract -> update the Clojure side, the Rust side and both sets of tests.
-- Change the version -> update `VERSION`, `native/Cargo.toml`, `native/src/package.json`,
-  `LIBRARY_VERSION` in `native/src/jvm.rs`, then regenerate the manifest. Publish the jar to Clojars
+- Change the version -> update `VERSION`, `extension/Cargo.toml`, `extension/src/package.json`,
+  `LIBRARY_VERSION` in `extension/src/jvm.rs`, then regenerate the manifest. Publish the jar to Clojars
   before the extension.
 - Add a reader or regex case -> add it in `test/fixtures/` and run the JVM tests.
 
 ## Commands
 
 - JVM tests -> Lazytest, run `clojure -M:test`. Lint -> `clojure -M -m clj-kondo.main --lint src test`.
-- Extension tests -> in `native/`, run `cargo test -j2`. Format -> zprint with `.zprint.edn`;
+- Extension tests -> in `extension/`, run `cargo test -j2`. Format -> zprint with `.zprint.edn`;
   lint -> clj-kondo.
-- Manifest -> in `native/`, run `cargo run --bin vis-lang-clojure -- manifest`, then the same with
+- Manifest -> in `extension/`, run `cargo run --bin vis-lang-clojure -- manifest`, then the same with
   `--check` before a push.
 - Live check -> install the package into a private `VIS_HOME` and drive it with
-  `vis-agent mcp serve --db $VIS_HOME/probe.db`; see `native/README.md`.
+  `vis-agent mcp serve --db $VIS_HOME/probe.db`; see `extension/README.md`.

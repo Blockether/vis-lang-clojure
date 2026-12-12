@@ -51,7 +51,7 @@ which describes the shared rules.
 
 ## How it works
 
-`native/` is the Rust worker. It resolves the library's classpath once, in a cache directory of
+`extension/` is the Rust worker. It resolves the library's classpath once, in a cache directory of
 its own —
 
 ```bash

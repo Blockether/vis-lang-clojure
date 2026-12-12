@@ -1,4 +1,4 @@
-# Native Clojure extension
+# Clojure extension
 
 The Vis extension for Clojure, as one Rust worker. It speaks the JSON lines of
 `com.blockether/vis-lang-clojure` and keeps one JVM per project, in the session
@@ -57,7 +57,8 @@ report lives beside the package state, one file per session:
 ## Install
 
 ```bash
-vis-agent extension install Blockether/vis-lang-clojure --subdirectory native --global --trust
+vis-agent extension install Blockether/vis-lang-clojure --subdirectory extension --global
 ```
 
-The release archives the executable and `vis-extension.json` for six targets.
+The install asks you to confirm the reviewer facts of the binary, so `--trust` alone is not enough
+for a native package. The release archives the executable and `vis-extension.json` for six targets.

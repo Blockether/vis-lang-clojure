@@ -8,19 +8,19 @@ Two pieces live here:
 - `src/` — the `com.blockether/vis-lang-clojure` library on
   [Clojars](https://clojars.org/com.blockether/vis-lang-clojure). It answers JSON lines and owns
   formatting, linting, test runs, the nREPL and the delimiter repair.
-- `native/` — the Vis extension: one Rust worker that talks to that library and keeps one JVM per
-  project. Read [`native/README.md`](native/README.md).
+- `extension/` — the Vis extension: one Rust worker that talks to that library and keeps one JVM per
+  project. Read [`extension/README.md`](extension/README.md).
 
 ## Install
 
 Install the [Clojure CLI](https://clojure.org/guides/install_clojure) and a JDK, then:
 
 ```bash
-vis-agent extension install Blockether/vis-lang-clojure --subdirectory native --global --trust
+vis-agent extension install Blockether/vis-lang-clojure --subdirectory extension --global
 ```
 
-The first tool call fetches the library from Clojars. Vis grants the extension the Clojure and
-Maven caches it needs.
+The install confirms the binary it reviewed before it copies it. The first tool call fetches the
+library from Clojars; Vis grants the extension the Clojure and Maven caches it needs.
 
 ## Use
 
@@ -54,7 +54,7 @@ clojure -T:build jar
 ## Development
 
 ```bash
-cd native
+cd extension
 cargo test -j2
 cargo clippy -j2 --all-targets -- -D warnings
 cargo run -- manifest --check

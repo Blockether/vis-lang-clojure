@@ -44,10 +44,10 @@ jobs:
         run: |
           set -euo pipefail
           declared=$(tr -d '[:space:]' < VERSION)
-          package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('native/Cargo.toml').read_text())['package']['version'])")
-          library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION: &str = \"([^\"]+)\"', pathlib.Path('native/src/jvm.rs').read_text()).group(1))")
-          metadata=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('native/src/package.json').read_text())['version'])")
-          manifest=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('native/vis-extension.json').read_text())['version'])")
+          package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('extension/Cargo.toml').read_text())['package']['version'])")
+          library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION: &str = \"([^\"]+)\"', pathlib.Path('extension/src/jvm.rs').read_text()).group(1))")
+          metadata=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/src/package.json').read_text())['version'])")
+          manifest=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
           for found in "$package" "$library" "$metadata" "$manifest"; do
             if [ "$found" != "$declared" ]; then
               echo "VERSION $declared disagrees with Cargo $package, library $library, package $metadata, manifest $manifest." >&2

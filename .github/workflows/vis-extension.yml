@@ -26,7 +26,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: native
+        working-directory: extension
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt
@@ -60,5 +60,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: vis-lang-clojure-${{ matrix.target }}
-          path: native/vis-lang-clojure-${{ matrix.target }}.${{ startsWith(matrix.target, 'windows') && 'zip' || 'tar.gz' }}
+          path: extension/vis-lang-clojure-${{ matrix.target }}.${{ startsWith(matrix.target, 'windows') && 'zip' || 'tar.gz' }}
           if-no-files-found: error
