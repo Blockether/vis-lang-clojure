@@ -1,0 +1,2 @@
+# The manifest check compares exact bytes, so keep this file LF on Windows too.
+native/vis-extension.json text eol=lf

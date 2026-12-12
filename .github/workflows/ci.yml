@@ -74,7 +74,7 @@ jobs:
       - name: Run the tests
         run: uv run --with pytest --with pyright==1.1.414 pytest tests -q
         env:
-          VIS_CONTRACT_DIR: ${{ github.workspace }}/.vis-engine/packages/vis-contract/resources/vis-contract/schema
+          VIS_CONTRACT_DIR: ${{ github.workspace }}/.vis-engine/contract/schema
 
   versions:
     name: One version everywhere
