@@ -1,0 +1,312 @@
+//! The JVM that holds the Clojure CLI library for one project.
+//!
+//! The library is on Clojars. The worker resolves it once per session scratch
+//! and then keeps one JVM per project: a managed nREPL is that JVM's child, so
+//! a REPL started by one call answers the next one. The JVM runs in the session
+//! jail through the SDK shell service, which supervises it and owns its log.
+
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use vis_extension::{CallContext, Error, Result};
+use vis_lang::run;
+
+use crate::wire::split_command;
+
+/// Release of `com.blockether/vis-lang-clojure` this worker speaks to.
+pub const LIBRARY_VERSION: &str = "2.1.2";
+/// Release of `com.blockether/parinferish` that checks delimiters in the JVM.
+pub const PARINFERISH_VERSION: &str = "0.2.4";
+/// Minutes without a request after which a kept JVM ends itself.
+pub const IDLE_MINUTES: u64 = 30;
+
+/// Directory under the session scratch that holds the boot and the caches.
+const BOOT: &str = "vis-lang-clojure";
+const READER: &str = "repl_reader.clj";
+const PREAMBLE: &str = "jvm-preamble.sh";
+const LAUNCHER: &str = "java-launcher";
+const TRUST: &str = "VisTrust.java";
+
+/// One JVM to start: the command, its words, its project and its variables.
+pub struct Launch {
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: BTreeMap<String, Option<String>>,
+}
+
+/// The scratch directory that outlives one call, with a boot directory inside.
+///
+/// The session scratch keeps its files between calls, so the resolved classpath
+/// survives too. [`CallContext::temp_dir`] is the fallback; it can be removed
+/// after every call, which only costs one classpath resolution.
+pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
+    let scratch = match cx
+        .host_call::<BTreeMap<String, String>>("hook-env", serde_json::Value::Null)
+        .await
+    {
+        Ok(env) => env.get("VIS_SESSION_TMPDIR").map(PathBuf::from),
+        Err(_) => None,
+    };
+    let scratch = match scratch {
+        Some(dir) => dir,
+        None => cx.temp_dir().await?,
+    };
+    let boot = scratch.join(BOOT);
+    for dir in ["cpcache", "config", "tmp"] {
+        fs::create_dir_all(boot.join(dir)).map_err(|error| io_fault(&error))?;
+    }
+    Ok(boot)
+}
+
+/// What to run for `root`, in the jail, with the assets and classpath written.
+pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch> {
+    let mut env = environment(boot);
+    if let Some(configured) = std::env::var("VIS_LANG_CLOJURE_COMMAND")
+        .ok()
+        .map(|text| split_command(&text))
+        .filter(|words| !words.is_empty())
+    {
+        let mut words = configured;
+        let command = words.remove(0);
+        return Ok(Launch {
+            command,
+            args: words,
+            cwd: root.to_path_buf(),
+            env,
+        });
+    }
+    let classpath = classpath(cx, boot).await?;
+    let java = java_command();
+    env.insert("JAVA_CMD".into(), Some(java.clone()));
+    let reader = asset(READER)?;
+    if cfg!(windows) {
+        return Ok(Launch {
+            command: java,
+            args: vec![
+                "-cp".into(),
+                classpath,
+                "clojure.main".into(),
+                "-e".into(),
+                reader,
+            ],
+            cwd: root.to_path_buf(),
+            env,
+        });
+    }
+    let preamble = write_assets(boot)?;
+    Ok(Launch {
+        command: "/bin/sh".into(),
+        args: vec![
+            preamble,
+            java,
+            "-cp".into(),
+            classpath,
+            "-Dclojure.main.report=stderr".into(),
+            "clojure.main".into(),
+            "-e".into(),
+            reader,
+        ],
+        cwd: root.to_path_buf(),
+        env,
+    })
+}
+
+/// The variables the JVM and the Clojure CLI need inside the jail.
+fn environment(boot: &Path) -> BTreeMap<String, Option<String>> {
+    let home = home();
+    let configured = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    let at = |path: &str| home.join(path).to_string_lossy().into_owned();
+    let repository = configured("MAVEN_LOCAL_REPO").unwrap_or_else(|| at(".m2/repository"));
+    let gitlibs = configured("GITLIBS").unwrap_or_else(|| at(".gitlibs"));
+    let clojure = configured("CLJ_CONFIG")
+        .or_else(|| configured("XDG_CONFIG_HOME").map(|dir| format!("{dir}/clojure")))
+        .unwrap_or_else(|| at(".clojure"));
+    let tmp = boot.join("tmp").to_string_lossy().into_owned();
+    BTreeMap::from([
+        ("CLJ_CONFIG".to_owned(), Some(clojure)),
+        (
+            "CLJ_CACHE".to_owned(),
+            Some(boot.join("cpcache").to_string_lossy().into_owned()),
+        ),
+        ("GITLIBS".to_owned(), Some(gitlibs)),
+        ("VIS_LANG_CLOJURE_MAVEN_REPO".to_owned(), Some(repository)),
+        (
+            "VIS_LANG_CLOJURE_IDLE_MINUTES".to_owned(),
+            Some(IDLE_MINUTES.to_string()),
+        ),
+        (
+            "VIS_CLJ_REPL_IDLE_MS".to_owned(),
+            Some((IDLE_MINUTES * 60_000).to_string()),
+        ),
+        ("VIS_SESSION_TMPDIR".to_owned(), Some(tmp.clone())),
+        ("TMPDIR".to_owned(), Some(tmp)),
+    ])
+}
+
+/// The classpath of the library plus the reader's parinfer, resolved once.
+async fn classpath(cx: &CallContext, boot: &Path) -> Result<String> {
+    let cache = boot.join(format!("classpath-{LIBRARY_VERSION}.txt"));
+    if let Ok(text) = fs::read_to_string(&cache)
+        && !text.trim().is_empty()
+    {
+        return Ok(text.trim().to_owned());
+    }
+    let coordinate = format!(
+        "{{:deps {{com.blockether/vis-lang-clojure {{:mvn/version \"{LIBRARY_VERSION}\"}}\
+         com.blockether/parinferish {{:mvn/version \"{PARINFERISH_VERSION}\"}}}}\
+         :mvn/local-repo \"{}\"}}",
+        environment(boot)
+            .get("VIS_LANG_CLOJURE_MAVEN_REPO")
+            .and_then(Clone::clone)
+            .unwrap_or_default()
+    );
+    let mut command = run(cx, ["clojure", "-Sdeps", &coordinate, "-Spath"])
+        .cwd(boot)
+        .timeout(std::time::Duration::from_secs(300));
+    for (name, value) in environment(boot) {
+        command = match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let resolved = command.await.map_err(|error| {
+        Error::fault(
+            "clojure-unavailable",
+            format!("Could not resolve com.blockether/vis-lang-clojure {LIBRARY_VERSION}: {error}"),
+            None,
+        )
+    })?;
+    let classpath = resolved
+        .out
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    if !resolved.is_ok() || classpath.is_empty() {
+        let said = if resolved.err.trim().is_empty() {
+            resolved.out.trim()
+        } else {
+            resolved.err.trim()
+        };
+        return Err(Error::fault(
+            "clojure-unavailable",
+            format!("Could not resolve com.blockether/vis-lang-clojure {LIBRARY_VERSION}\n{said}"),
+            None,
+        ));
+    }
+    fs::write(&cache, format!("{classpath}\n")).map_err(|error| io_fault(&error))?;
+    Ok(classpath)
+}
+
+/// The JDK the person installed, by `JAVA_CMD`, `JAVA_HOME`, or `PATH`.
+fn java_command() -> String {
+    if let Some(named) = std::env::var("JAVA_CMD")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        return named;
+    }
+    let home = std::env::var("JAVA_HOME")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    if let Some(home) = home {
+        let java = Path::new(&home).join("bin").join("java");
+        if java.is_file() {
+            return java.to_string_lossy().into_owned();
+        }
+    }
+    "java".into()
+}
+
+/// Write the sandbox assets next to the boot directory and name the preamble.
+fn write_assets(boot: &Path) -> Result<String> {
+    let jail = boot.join("jail");
+    let bin = jail.join("bin");
+    fs::create_dir_all(&bin).map_err(|error| io_fault(&error))?;
+    for (name, target) in [
+        (TRUST, jail.join(TRUST)),
+        (LAUNCHER, bin.join("java")),
+        (PREAMBLE, jail.join(PREAMBLE)),
+    ] {
+        let content = asset(name)?;
+        if fs::read_to_string(&target).ok().as_deref() != Some(content.as_str()) {
+            fs::write(&target, &content).map_err(|error| io_fault(&error))?;
+        }
+        #[cfg(unix)]
+        if name == LAUNCHER {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o700))
+                .map_err(|error| io_fault(&error))?;
+        }
+    }
+    Ok(jail.join(PREAMBLE).to_string_lossy().into_owned())
+}
+
+/// One file the worker ships with it.
+fn asset(name: &str) -> Result<String> {
+    let text = match name {
+        READER => include_str!("../assets/repl_reader.clj"),
+        PREAMBLE => include_str!("../assets/jvm-preamble.sh"),
+        LAUNCHER => include_str!("../assets/java-launcher"),
+        TRUST => include_str!("../assets/VisTrust.java"),
+        other => {
+            return Err(Error::Declaration(format!(
+                "The worker ships no asset named {other}."
+            )));
+        }
+    };
+    Ok(text.to_owned())
+}
+
+/// The person's home directory.
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+fn io_fault(error: &io::Error) -> Error {
+    Error::fault("clojure-boot", error.to_string(), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_environment_names_the_caches_and_the_scratch() {
+        let env = environment(Path::new("/tmp/boot"));
+        assert_eq!(env["CLJ_CACHE"], Some("/tmp/boot/cpcache".to_owned()));
+        assert_eq!(env["VIS_SESSION_TMPDIR"], Some("/tmp/boot/tmp".to_owned()));
+        assert_eq!(
+            env["VIS_LANG_CLOJURE_IDLE_MINUTES"],
+            Some(IDLE_MINUTES.to_string())
+        );
+        assert!(env["VIS_LANG_CLOJURE_MAVEN_REPO"].is_some());
+    }
+
+    #[test]
+    fn every_shipped_asset_is_embedded() {
+        for name in [READER, PREAMBLE, LAUNCHER, TRUST] {
+            assert!(!asset(name).unwrap().trim().is_empty(), "{name}");
+        }
+        assert!(asset("missing.sh").is_err());
+    }
+
+    #[test]
+    fn the_reader_checks_delimiters_with_the_released_library() {
+        let reader = asset(READER).unwrap();
+        assert!(reader.contains("com.blockether.parinferish"));
+        assert!(reader.contains("repl-check"));
+    }
+}

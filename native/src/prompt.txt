@@ -1,0 +1,6 @@
+- Clojure format, lint and test -> use these verbs, not shell.
+- Format -> clj.format_code (`is_written=True` to write).
+- Lint -> clj.lint_code (includes reflection warnings).
+- Test -> clj.run_tests (`coverage=True` lists gaps per file). With a live REPL, reload changed namespaces with `(require ... :reload)` or stop it first.
+- Evaluate -> clj.repl_eval after clj.repl_start or clj.repl_connect.
+- REPL stays alive between calls -> clj.repl_status to check, clj.repl_stop to end.

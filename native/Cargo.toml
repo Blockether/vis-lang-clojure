@@ -1,0 +1,38 @@
+[package]
+name = "vis-lang-clojure-native"
+version = "2.1.2"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Native Vis extension for Clojure: format, lint, tests and a kept nREPL."
+
+[lib]
+name = "vis_lang_clojure_native"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vis-lang-clojure"
+path = "src/main.rs"
+required-features = ["manifest"]
+
+# The extension builds alone; it is not a member of the Vis workspace.
+[workspace]
+
+[features]
+default = ["manifest"]
+manifest = ["vis-extension/manifest", "vis-lang/manifest", "dep:schemars"]
+
+[dependencies]
+vis-extension = { git = "https://github.com/Blockether/vis", rev = "d989caa93d1f2f6a7758332b20fff6173939b962", default-features = false, features = ["macros"] }
+vis-lang = { git = "https://github.com/Blockether/vis", rev = "d989caa93d1f2f6a7758332b20fff6173939b962", default-features = false }
+schemars = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -3,67 +3,62 @@
 Clojure tools for [Vis](https://github.com/Blockether/vis): zprint and cljfmt formatting,
 clj-kondo lint, reader syntax checks, test runs and an nREPL.
 
+Two pieces live here:
+
+- `src/` — the `com.blockether/vis-lang-clojure` library on
+  [Clojars](https://clojars.org/com.blockether/vis-lang-clojure). It answers JSON lines and owns
+  formatting, linting, test runs, the nREPL and the delimiter repair.
+- `native/` — the Vis extension: one Rust worker that talks to that library and keeps one JVM per
+  project. Read [`native/README.md`](native/README.md).
+
 ## Install
 
+Install the [Clojure CLI](https://clojure.org/guides/install_clojure) and a JDK, then:
+
 ```bash
-vis-agent extension install blockether/vis-lang-clojure --subdirectory extension --global --trust
+vis-agent extension install Blockether/vis-lang-clojure --subdirectory native --global --trust
 ```
 
-Install the [Clojure CLI](https://clojure.org/guides/install_clojure) and put it and a JDK on
-`PATH`. The first tool call fetches the library from Clojars. Syntax checks and repairs do not
-need the CLI or the JDK. Use Vis 0.2.53 or later for toolchain grants.
-
-## Runtimes
-
-Use `vis-agent set runtime python` or `vis-agent set runtime babashka` before you
-install the extension. Vis installs the implementation for that runtime. Both
-implementations use the Clojure CLI and a JDK. The Babashka implementation does
-not use Python.
-
-In a Babashka session, for example, run:
-
-```clojure
-(clj/run-tests {:paths ["test/app/core_test.clj::adds"]})
-```
-
-Both runtimes check delimiters before `repl_eval`. The Python implementation
-also checks changed Clojure files through its edit hooks. Babashka does not run
-these hooks. Use a version of Vis that supports Clojure and JDK read grants
-for Babashka extension processes. An alternate `VIS_LANG_CLOJURE_COMMAND` must
-also handle the `repl-check` request before Babashka can evaluate REPL code.
+The first tool call fetches the library from Clojars. Vis grants the extension the Clojure and
+Maven caches it needs.
 
 ## Use
 
 | Tool | Purpose |
 | --- | --- |
 | `clj.format_code` | Format files or a snippet. Set `is_written=True` to write the changes. |
-| `clj.lint_code` | Run clj-kondo and report reflection warnings as failures. |
-| `clj.run_tests` | Run project tests. Set `coverage=True` to get coverage for Lazytest. |
+| `clj.lint_code` | Run clj-kondo and report reflection warnings. |
+| `clj.run_tests` | Run project tests. Set `coverage=True` to measure coverage. |
 | `clj.repl_start` | Start a project nREPL for this session. |
 | `clj.repl_status` | Check if the project's REPL is active. |
-| `clj.repl_connect` | Attach to an nREPL that is already active. |
-| `clj.repl_eval` | Evaluate Clojure in the active REPL. |
-| `clj.repl_stop` | Stop a managed nREPL or detach from an external nREPL. |
+| `clj.repl_connect` | Attach to an nREPL that is already running. |
+| `clj.repl_eval` | Evaluate Clojure in the live REPL. |
+| `clj.repl_stop` | Stop a managed nREPL or detach from an external one. |
 
-```python
-clj.run_tests(["test/app/core_test.clj::adds"])
-```
+The REPL stays alive between calls, in the JVM of its own project. Code with unbalanced delimiters
+is repaired before it reaches the REPL when the indentation shows the missing closers, and is not
+evaluated when no repair is safe. Results follow the
+[language contract](https://github.com/Blockether/vis-lang-interface).
 
-Edit hooks check changed files and repair structural errors when safe. See the
-[Clojure toolchain reference](docs/toolchain.md) for supported test runners, syntax checks and
-classpath details. Results follow the [language contract](https://github.com/Blockether/vis-lang-interface).
+## The library
 
-## Development
-
-From the repository root, run the Clojure tests. Then run the Python tests from `extension/`:
+`deps.edn` and `build.clj` build and publish the jar. The JSON-line protocol is
+`{"id","verb","root","session","op","arg"}` in and `{"id","ok","result"|"error"}` out; verbs are
+`ping`, `format`, `lint`, `test`, `repl-eval`, `repl` and `repl-check`.
 
 ```bash
 clojure -M:test
-cd extension
-uv run --with pytest --with pyright==1.1.414 pytest tests -q
+clojure -T:build jar
 ```
 
-From `extension/babashka/`, run `bb test` for the Babashka tests. Set
-`VIS_CLOJURE_BB_JVM_TESTS=1` to also test the released Clojure library. To run
-the contract schema check, set `VIS_CONTRACT_SCHEMA_DIR` to the Vis schema
-directory and add `--with jsonschema` to the `uv run` command.
+## Development
+
+```bash
+cd native
+cargo test -j2
+cargo clippy -j2 --all-targets -- -D warnings
+cargo run -- manifest --check
+```
+
+CI builds and tests the worker on macOS (arm64, x64), Linux (arm64, x64) and Windows (arm64, x64),
+and packages one archive per target.
