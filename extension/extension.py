@@ -1,7 +1,6 @@
 """Vis entrypoint. The tools themselves live in vis_lang_clojure."""
 
 import logging
-
 from functools import wraps
 
 from blockether import vis
@@ -26,6 +25,7 @@ class _Handlers(ClojureTools):
 
 def _async_method(fn):
     """Wrap the worker entry point, not the library API."""
+
     @wraps(fn)
     async def handler(*args, **kwargs):
         return fn(*args, **kwargs)
@@ -115,7 +115,9 @@ _repl_eval_activity = presentation.activity(
 setattr(
     _Handlers,
     "repl_eval",
-    extension.method(activity=_repl_eval_activity)(_async_method(ClojureTools.repl_eval)),
+    extension.method(activity=_repl_eval_activity)(
+        _async_method(ClojureTools.repl_eval)
+    ),
 )
 
 
