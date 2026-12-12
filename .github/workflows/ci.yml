@@ -50,9 +50,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/checkout@v6
         with:
-          # Use the Vis contract revision in the runtime SDK's sdk/vis.lock.
+          # The Vis revision the extension builds against: its contract schema
+          # carries the `permissions` rows the manifest declares.
           repository: Blockether/vis
-          ref: 56063c66fac878fab9759a9ee44cc356b90885fa
+          ref: d989caa93d1f2f6a7758332b20fff6173939b962
           path: .vis-engine
       - uses: astral-sh/setup-uv@v7
         with:

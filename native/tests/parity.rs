@@ -187,7 +187,8 @@ fn a_test_run_counts_its_cases_and_keeps_its_coverage() {
     let coverage = result.coverage.expect("coverage was measured");
     assert_eq!((coverage.covered, coverage.total), (3, 6));
     assert_eq!(coverage.files.len(), 2);
-    assert_eq!(coverage.report, "/project/target/coverage/clofidence.json");
+    let report = std::path::Path::new("/project").join("target/coverage/clofidence.json");
+    assert_eq!(coverage.report, report.to_string_lossy());
     assert_eq!(coverage.files[0].gaps[0].line, 6);
     assert_eq!(coverage.files[0].gaps[0].kind, "branch");
 }
