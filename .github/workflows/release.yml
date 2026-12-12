@@ -80,6 +80,23 @@ jobs:
 
       # Start the publication in the Vis Extension Center at once. The schedule in Blockether/vis
       # also publishes this release, but GitHub starts scheduled runs some hours late.
+      - name: Wait for the six archives and their index
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 60); do
+            assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(" ")')
+            count=$(printf '%s' "$assets" | grep -o 'vis-lang-clojure-[a-z0-9-]*\.\(tar\.gz\|zip\)' | wc -l | tr -d ' ')
+            if [ "$count" -ge 6 ] && printf '%s' "$assets" | grep -q vis-extension-release.json; then
+              echo "Archives ready: $assets"
+              exit 0
+            fi
+            echo "Waiting for the archives ($count of 6): $assets"
+            sleep 20
+          done
+          echo "::error::The six archives and the release index never appeared. The Center was not asked to publish."
+          exit 1
       - name: Publish the release in the Vis Extension Center
         env:
           GH_TOKEN: ${{ secrets.VIS_EXTENSION_PUBLISH_TOKEN }}

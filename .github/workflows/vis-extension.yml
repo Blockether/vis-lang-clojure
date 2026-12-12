@@ -62,3 +62,35 @@ jobs:
           name: vis-lang-clojure-${{ matrix.target }}
           path: extension/vis-lang-clojure-${{ matrix.target }}.${{ startsWith(matrix.target, 'windows') && 'zip' || 'tar.gz' }}
           if-no-files-found: error
+
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: vis-lang-clojure-*
+          merge-multiple: true
+          path: extension/dist
+      - name: Write the release index from the built archives
+        env:
+          DIST: dist
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python3 release_index.py
+      - name: Upload every archive and the index to the tagged release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/vis-extension-release.json --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$GITHUB_REF_NAME" dist/*
+          fi
