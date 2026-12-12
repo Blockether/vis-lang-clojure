@@ -3,7 +3,7 @@ name: vis-extension
 on:
   push:
     branches: [main]
-    tags: ["vis-lang-clojure/v*"]
+    tags: ["v*"]
   pull_request:
 
 concurrency:

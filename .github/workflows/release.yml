@@ -87,7 +87,7 @@ jobs:
           set -euo pipefail
           for attempt in $(seq 1 60); do
             assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '[.assets[].name] | join(" ")')
-            count=$(printf '%s' "$assets" | grep -o 'vis-lang-clojure-[a-z0-9-]*\.\(tar\.gz\|zip\)' | wc -l | tr -d ' ')
+            count=$(printf '%s' "$assets" | grep -o 'vis-lang-clojure-[a-z0-9-]*\.\(tar\.gz\|zip\)' | wc -l | tr -d ' ' || true)
             if [ "$count" -ge 6 ] && printf '%s' "$assets" | grep -q vis-extension-release.json; then
               echo "Archives ready: $assets"
               exit 0
