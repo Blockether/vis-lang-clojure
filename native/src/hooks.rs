@@ -19,11 +19,10 @@ use vis_extension::{CallContext, Error, Result};
 
 use crate::bridge;
 
-/// Keys the report is kept under between calls.
+/// Key the workspace stamp is kept under between calls.
 pub const TREE: &str = "clojure_syntax_tree";
-pub const ERRORS: &str = "clojure_syntax_errors";
-pub const REPAIRS: &str = "clojure_syntax_repairs";
-pub const RUNNING: &str = "clojure_syntax_check";
+/// File the last report is kept in, beside the boot assets.
+pub const REPORT: &str = "syntax-report.json";
 
 /// Endings the reader reads.
 pub const SUFFIXES: [&str; 4] = [".clj", ".cljc", ".cljs", ".edn"];
@@ -99,31 +98,38 @@ pub async fn after_edit(cx: &CallContext) -> Result<Value> {
 }
 
 /// The text the model reads beside the tools: the prompt and what is still broken.
+///
+/// The report is a file beside the boot assets, so it survives the call that
+/// wrote it and needs no host state.
 pub async fn context(cx: &CallContext) -> Result<String> {
-    let broken: Vec<Broken> = cx.state_get(ERRORS).await?.unwrap_or_default();
-    let repairs: Vec<String> = cx.state_get(REPAIRS).await?.unwrap_or_default();
-    let running = cx.state_get::<bool>(RUNNING).await?.unwrap_or(false);
-    let mut text = String::from(include_str!("prompt.txt"));
-    if !broken.is_empty() {
+    let base = include_str!("prompt.txt");
+    Ok(match read_report(cx).await {
+        Some(report) => render(base, &report),
+        None => base.to_owned(),
+    })
+}
+
+/// The prompt, extended by what the last block left broken or repaired.
+fn render(base: &str, report: &Stored) -> String {
+    let mut text = base.to_owned();
+    if !report.broken.is_empty() {
         text.push_str("\n\nClojure files that do not read:");
-        for row in &broken {
+        for row in &report.broken {
             text.push_str(&format!(
                 "\n- {}:{}:{}: {}",
                 row.path, row.line, row.column, row.message
             ));
         }
+        text.push_str("\nBalance the delimiters of these files before the next request.");
     }
-    if !repairs.is_empty() {
+    if !report.repairs.is_empty() {
         text.push_str("\n\nClojure syntax repairs from the last block:");
-        for note in &repairs {
+        for note in &report.repairs {
             text.push_str("\n- ");
             text.push_str(note);
         }
     }
-    if running {
-        text.push_str("\n\nThe syntax check of the last block is still running.");
-    }
-    Ok(text)
+    text
 }
 
 /// Check the changed files, repairing each one whose whole text reads after it.
@@ -188,10 +194,40 @@ pub async fn check(cx: &CallContext, root: &Path, changed: &[String]) -> Report 
 
 /// Keep the report where the prompt callback reads it.
 pub async fn keep(cx: &CallContext, report: &Report) -> Result<()> {
-    cx.state_set(ERRORS, &report.broken).await?;
-    cx.state_set(REPAIRS, &report.repairs).await?;
-    cx.state_set(RUNNING, false).await?;
-    Ok(())
+    write_report(cx, report).await
+}
+
+/// What the last block left: the files still broken, and the repairs written.
+#[derive(Default, Serialize, Deserialize)]
+struct Stored {
+    #[serde(default)]
+    broken: Vec<Broken>,
+    #[serde(default)]
+    repairs: Vec<String>,
+}
+
+/// Write the report beside the boot assets of this session.
+async fn write_report(cx: &CallContext, report: &Report) -> Result<()> {
+    let path = report_path(cx).await?;
+    let stored = Stored {
+        broken: report.broken.clone(),
+        repairs: report.repairs.clone(),
+    };
+    let text = serde_json::to_vec(&stored).map_err(|_| Error::InvalidResult)?;
+    fs::write(path, text).map_err(|error| Error::fault("clojure-hooks", error.to_string(), None))
+}
+
+/// The report of the last block in this session, when there is one.
+async fn read_report(cx: &CallContext) -> Option<Stored> {
+    let path = report_path(cx).await.ok()?;
+    let text = fs::read(path).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
+/// Where the report of this session lives.
+async fn report_path(cx: &CallContext) -> Result<PathBuf> {
+    let boot = cx.state_dir().await.unwrap_or(cx.temp_dir().await?);
+    Ok(boot.join(REPORT))
 }
 
 /// The files of one workspace, without the directories no source lives in.
@@ -325,13 +361,43 @@ mod tests {
 
     #[test]
     fn the_prompt_names_what_does_not_read() {
-        let rows = vec![Broken {
-            path: "src/a.clj".into(),
-            line: 2,
-            column: 12,
-            message: "Unmatched delimiter: )".into(),
-        }];
-        let errors = serde_json::to_value(&rows).expect("rows");
-        assert_eq!(errors[0]["line"], json!(2));
+        let report = Stored {
+            broken: vec![Broken {
+                path: "src/a.clj".into(),
+                line: 2,
+                column: 12,
+                message: "Unmatched delimiter: )".into(),
+            }],
+            repairs: vec!["src/b.clj: line 3 added `)`".into()],
+        };
+        let text = render("clj prompt", &report);
+        assert!(text.starts_with("clj prompt"));
+        assert!(text.contains("Clojure files that do not read:"));
+        assert!(text.contains("- src/a.clj:2:12: Unmatched delimiter: )"));
+        assert!(text.contains("Clojure syntax repairs from the last block:"));
+        assert!(text.contains("- src/b.clj: line 3 added `)`"));
+    }
+
+    #[test]
+    fn a_block_that_left_nothing_broken_keeps_the_plain_prompt() {
+        assert_eq!(render("clj prompt", &Stored::default()), "clj prompt");
+    }
+
+    #[test]
+    fn the_stored_report_reads_back_what_was_written() {
+        let stored = Stored {
+            broken: vec![Broken {
+                path: "src/a.clj".into(),
+                line: 1,
+                column: 1,
+                message: "Unmatched delimiter: (".into(),
+            }],
+            repairs: vec!["src/a.clj: line 1 added `)`".into()],
+        };
+        let text = serde_json::to_vec(&stored).expect("stored");
+        let back: Stored = serde_json::from_slice(&text).expect("readable");
+        assert_eq!(back.broken.len(), 1);
+        assert_eq!(back.broken[0].path, "src/a.clj");
+        assert_eq!(back.repairs, ["src/a.clj: line 1 added `)`"]);
     }
 }
