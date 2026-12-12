@@ -19,10 +19,10 @@ use vis_extension::{CallContext, Error, Result};
 
 use crate::bridge;
 
-/// Key the workspace stamp is kept under between calls.
+/// Key the workspace stamp is kept under between calls, per session.
 pub const TREE: &str = "clojure_syntax_tree";
-/// File the last report is kept in, beside the boot assets.
-pub const REPORT: &str = "syntax-report.json";
+/// File the last report is kept in, beside the boot assets, per session.
+pub const REPORT: &str = "syntax-report";
 
 /// Endings the reader reads.
 pub const SUFFIXES: [&str; 4] = [".clj", ".cljc", ".cljs", ".edn"];
@@ -74,15 +74,17 @@ pub struct Report {
 /// Record the workspace before a block can write to it.
 pub async fn before_block(cx: &CallContext) -> Result<Value> {
     let root = workspace(cx).await?;
+    let key = state_key(cx).await;
     let tree = walk(&root);
-    cx.state_set(TREE, tree).await?;
+    cx.state_set(&key, tree).await?;
     Ok(Value::Null)
 }
 
 /// Check and repair what a block wrote, and keep the report for the next request.
 pub async fn after_edit(cx: &CallContext) -> Result<Value> {
     let root = workspace(cx).await?;
-    let before: Tree = cx.state_get(TREE).await?.unwrap_or_default();
+    let key = state_key(cx).await;
+    let before: Tree = cx.state_get(&key).await?.unwrap_or_default();
     let now = walk(&root);
     let mut changed: Vec<String> = now
         .iter()
@@ -91,7 +93,7 @@ pub async fn after_edit(cx: &CallContext) -> Result<Value> {
         .take(MOST_FILES)
         .collect();
     changed.sort();
-    cx.state_set(TREE, &now).await?;
+    cx.state_set(&key, &now).await?;
     let report = check(cx, &root, &changed).await;
     keep(cx, &report).await?;
     Ok(Value::Null)
@@ -225,9 +227,43 @@ async fn read_report(cx: &CallContext) -> Option<Stored> {
 }
 
 /// Where the report of this session lives.
+///
+/// The state directory is one per package, not one per session, so the session
+/// names the file. Two sessions of the same project never read each other's report.
 async fn report_path(cx: &CallContext) -> Result<PathBuf> {
     let boot = cx.state_dir().await.unwrap_or(cx.temp_dir().await?);
-    Ok(boot.join(REPORT))
+    Ok(boot.join(report_name(&state_key(cx).await)))
+}
+
+/// The state key of this session: what it wrote before, and what it left broken.
+async fn state_key(cx: &CallContext) -> String {
+    format!("{TREE}-{}", session(cx).await)
+}
+
+/// The session this call belongs to, spelled so it names a file.
+async fn session(cx: &CallContext) -> String {
+    let caller: Value = cx.host_call("caller", ()).await.unwrap_or(Value::Null);
+    let id = caller
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if id.is_empty() {
+        return "shared".to_owned();
+    }
+    id.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// The file name that holds one session's report.
+fn report_name(key: &str) -> String {
+    format!("{REPORT}-{key}.json")
 }
 
 /// The files of one workspace, without the directories no source lives in.
@@ -381,6 +417,15 @@ mod tests {
     #[test]
     fn a_block_that_left_nothing_broken_keeps_the_plain_prompt() {
         assert_eq!(render("clj prompt", &Stored::default()), "clj prompt");
+    }
+
+    #[test]
+    fn a_report_is_named_after_its_session() {
+        let one = report_name("clojure_syntax_tree-abc-1");
+        let two = report_name("clojure_syntax_tree-abc-2");
+        assert_ne!(one, two);
+        assert!(one.starts_with("syntax-report-clojure_syntax_tree-abc-1"));
+        assert!(one.ends_with(".json"));
     }
 
     #[test]
