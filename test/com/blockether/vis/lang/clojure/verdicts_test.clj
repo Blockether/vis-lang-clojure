@@ -1,11 +1,10 @@
 (ns com.blockether.vis.lang.clojure.verdicts-test
-  "Checks the verdicts that the extension's Python reader must give against Clojure on
-   this JVM.
+  "Checks the verdicts that the extension's reader must give against Clojure on this JVM.
 
    `reader_verdicts.json` holds Clojure source and where Clojure's own reader stops
    reading it. `regex_verdicts.json` holds regex patterns and the first line of Java's
-   message for a pattern that does not compile. The Python tests check the extension
-   against the same files, so both readers agree through them."
+   message for a pattern that does not compile. The extension's Rust tests replay the
+   same files, so both readers agree through them."
   (:require [charred.api :as charred]
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]])
@@ -14,9 +13,9 @@
            (java.util.regex Pattern)))
 
 (defn- cases
-  "The cases of the fixture file `file-name`, which the Python tests share."
+  "The cases of the fixture file `file-name`, which the Rust tests share."
   [file-name]
-  (charred/read-json (slurp (File. "extension/tests/fixtures" (str file-name)))))
+  (charred/read-json (slurp (File. "test/fixtures" (str file-name)))))
 
 (def ^:private resolver
   "Reads every alias as itself and every bare syntax-quoted symbol into `user`, so a

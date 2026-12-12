@@ -23,14 +23,15 @@ Tests reuse a running REPL when there is one, and otherwise run in a clean JVM.
 ## Keep files parseable
 
 Syntax checks run automatically through edit hooks, not through a public tool.
-The extension checks changed `.clj`, `.cljs`, `.cljc`, `.cljx`, `.bb` and `.edn` files with a
-Python port of the Clojure reader. Tests compare its verdicts with Clojure's own reader.
+The extension checks changed `.clj`, `.cljs`, `.cljc`, `.edn` files that its workspace walk finds.
+It asks the JVM verb `repl-check`, which reads the code with Clojure's own reader through
+`com.blockether/parinferish`; tests compare its verdicts with the JVM reader.
 The reader only reads: `#=` and record literals are reported, not evaluated.
 Other reader tags stay data, and an alias needs no loaded namespace.
-A few extreme inputs, such as very deep nesting, get no verdict and count as readable.
 
 - `format_code` changes layout only. It does not repair broken structure.
-- After a Python block, the guard checks changed files and can repair them.
+- After a `py3` block, `after_edit` walks the project, checks the files that changed, and repairs
+  the ones whose indentation shows the missing closers.
   These checks happen after writes. They do not make the block transactional or roll back its effects.
 - Before `repl_eval` sends code to the REPL, the reader checks its delimiters.
   If they do not balance, the same conservative repair can change any line of that code.
@@ -50,8 +51,8 @@ which describes the shared rules.
 
 ## How it works
 
-`extension/` is the Python side. It resolves the library's classpath once, in a cache directory
-of its own —
+`native/` is the Rust worker. It resolves the library's classpath once, in a cache directory of
+its own —
 
 ```bash
 clojure -Sdeps '{:deps {com.blockether/vis-lang-clojure {:mvn/version "1.20.32"}}}' -Spath
@@ -69,7 +70,7 @@ on, so a project pinning an older Clojure — or one whose dependencies come fro
 tools cannot reach — still formats, lints and tests. The two sides exchange one JSON object per
 line with each other. The Clojure side
 (`src/com/blockether/vis/lang/clojure/`) runs the language tools.
-The Python side maps results to
+The worker maps results to
 [vis-lang-interface](https://github.com/Blockether/vis-lang-interface) types and owns syntax checks and structural repair.
 
 ## Inside a Vis sandbox

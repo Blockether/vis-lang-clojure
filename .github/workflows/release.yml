@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   test:
-    name: clj-kondo + Lazytest + pytest
+    name: clj-kondo + Lazytest
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -24,14 +24,13 @@ jobs:
         run: |
           set -euo pipefail
           declared=$(tr -d '[:space:]' < VERSION)
-          package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('extension/pyproject.toml').read_text())['project']['version'])")
-          library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION = \"([^\"]+)\"', pathlib.Path('extension/src/vis_lang_clojure/bridge.py').read_text()).group(1))")
-          registered=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
-          contract=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
-          babashka=$(python3 -c 'import re,pathlib;print(re.search(r"version \"([^\"]+)\"", pathlib.Path("extension/babashka/src/vis_lang_clojure/bridge.clj").read_text()).group(1))')
-          for found in "$declared" "$package" "$library" "$registered" "$contract" "$babashka"; do
+          package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('native/Cargo.toml').read_text())['package']['version'])")
+          library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION: &str = \"([^\"]+)\"', pathlib.Path('native/src/jvm.rs').read_text()).group(1))")
+          metadata=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('native/src/package.json').read_text())['version'])")
+          manifest=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('native/vis-extension.json').read_text())['version'])")
+          for found in "$declared" "$package" "$library" "$metadata" "$manifest"; do
             if [ "v$found" != "$GITHUB_REF_NAME" ]; then
-              echo "Tag $GITHUB_REF_NAME disagrees with VERSION $declared, package $package, bridge $library, extension $registered." >&2
+              echo "Tag $GITHUB_REF_NAME disagrees with VERSION $declared, Cargo $package, library $library, package $metadata." >&2
               exit 1
             fi
           done
@@ -39,17 +38,6 @@ jobs:
         run: clojure -M -m clj-kondo.main --lint src test
       - name: Run the Clojure tests
         run: clojure -M:test
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.13"
-          enable-cache: true
-      - name: Run the extension tests
-        working-directory: extension
-        run: |
-          uv sync
-          uv run --with ruff ruff format --check .
-          uv run --with ruff ruff check .
-          uv run --with pytest --with pyright==1.1.414 pytest tests -q
 
   clojars:
     name: Deploy the library jar to Clojars

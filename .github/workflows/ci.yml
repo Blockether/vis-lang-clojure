@@ -35,47 +35,6 @@ jobs:
       - name: Run the tests
         run: clojure -M:test
 
-  extension:
-    name: ruff + pytest (Python ${{ matrix.python }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # The lowest supported Python and the Python of the Vis runtime.
-        python: ["3.12", "3.14"]
-    defaults:
-      run:
-        working-directory: extension
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
-        with:
-          # The Vis revision the extension builds against: its contract schema
-          # carries the `permissions` rows the manifest declares.
-          repository: Blockether/vis
-          ref: d989caa93d1f2f6a7758332b20fff6173939b962
-          path: .vis-engine
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: ${{ matrix.python }}
-          enable-cache: true
-      - uses: DeLaGuardo/setup-clojure@13.6.1
-        with:
-          bb: latest
-      - name: Test the Babashka tools
-        working-directory: extension/babashka
-        run: bb test
-      - name: Install the declared dependencies
-        run: uv sync
-      - name: Check formatting
-        run: uv run --with ruff ruff format --check .
-      - name: Lint
-        run: uv run --with ruff ruff check .
-      - name: Run the tests
-        run: uv run --with pytest --with pyright==1.1.414 pytest tests -q
-        env:
-          VIS_CONTRACT_DIR: ${{ github.workspace }}/.vis-engine/contract/schema
-
   versions:
     name: One version everywhere
     runs-on: ubuntu-latest
@@ -85,14 +44,13 @@ jobs:
         run: |
           set -euo pipefail
           declared=$(tr -d '[:space:]' < VERSION)
-          package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('extension/pyproject.toml').read_text())['project']['version'])")
-          library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION = \"([^\"]+)\"', pathlib.Path('extension/src/vis_lang_clojure/bridge.py').read_text()).group(1))")
-          registered=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
-          contract=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/vis-extension.json').read_text())['version'])")
-          babashka=$(python3 -c 'import re,pathlib;print(re.search(r"version \"([^\"]+)\"", pathlib.Path("extension/babashka/src/vis_lang_clojure/bridge.clj").read_text()).group(1))')
-          for found in "$package" "$library" "$registered" "$contract" "$babashka"; do
+          package=$(python3 -c "import tomllib,pathlib;print(tomllib.loads(pathlib.Path('native/Cargo.toml').read_text())['package']['version'])")
+          library=$(python3 -c "import re,pathlib;print(re.search('LIBRARY_VERSION: &str = \"([^\"]+)\"', pathlib.Path('native/src/jvm.rs').read_text()).group(1))")
+          metadata=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('native/src/package.json').read_text())['version'])")
+          manifest=$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('native/vis-extension.json').read_text())['version'])")
+          for found in "$package" "$library" "$metadata" "$manifest"; do
             if [ "$found" != "$declared" ]; then
-              echo "VERSION $declared disagrees with package $package, bridge $library, extension $registered." >&2
+              echo "VERSION $declared disagrees with Cargo $package, library $library, package $metadata, manifest $manifest." >&2
               exit 1
             fi
           done

@@ -1,28 +1,40 @@
 # vis-lang-clojure guidance
 
-Clojure tools for Vis: Clojars library and extensions for Python and Babashka.
+Clojure tools for Vis: the Clojars library in `src/`, and one Rust extension worker in `native/`.
 
 ## Invariants
 
-- `extension/vis-extension.json` declares the shared tools. Keep their result maps and dataclasses on the shared language contract.
-- `cli.clj` uses JSON lines: `{"id","verb","root","session","op","arg"}` in, `{"id","ok","result"|"error"}` out (`cli_test.clj`, `test_bridge.py`).
-- `reader.py` and `_jregex.py` match Clojure's reader and Java's `Pattern` (`test_reader.py`, `verdicts_test.clj`).
+- `native/src/tools.json` declares the eight tools; `native/vis-extension.json` is generated from
+  `native/src/package.json` by `cargo run --bin vis-lang-clojure -- manifest`. Never edit the
+  generated file by hand.
+- Keep result maps on the shared language contract; do not add a local shape.
+- `src/com/blockether/vis/lang/clojure/cli.clj` speaks JSON lines:
+  `{"id","verb","root","session","op","arg"}` in, `{"id","ok","result"|"error"}` out. Test it in
+  `test/` and through `native/tests/parity.rs`.
+- `native/src/request.rs` is what each tool asks the library. The fixtures in
+  `test/fixtures/tool_parity.json` and `native/tests/fixtures/tool_parity.json` hold the same cases.
+- A REPL lives in the JVM of its own project. Every process starts through the SDK shell service, so
+  the jail, the log and the exit belong to the gateway.
 - Reflection warnings are errors for native image support (`reflection_test.clj` detects them).
 - Own, reap and report each REPL or test JVM.
 
 ## Decide
 
-- Change a result shape -> extend `vis-lang-interface`; do not add a local shape.
-- Change formatting, lint, test selection or nREPL -> use Clojure; structural repair -> use `extension/src/vis_lang_clojure/` and require `reader.py` to pass before the hook accepts it. Do not add tree-sitter or syntax highlighting.
-- Change the CLI contract -> update both sides and their tests.
-- Change the version -> update `VERSION`, `extension/extension.py`, `extension/pyproject.toml` and `LIBRARY_VERSION` in `extension/src/vis_lang_clojure/bridge.py`, the contract, and the Babashka bridge. Publish the jar to Clojars before the extension.
-- Add a reader or regex case -> add it in `extension/tests/fixtures/` and run the JVM tests.
-- Run a `*_test.cljs` claimed by `shadow-cljs.edn` -> use its shadow-cljs build (`shadow_cljs.clj`); otherwise use the project's runner, not `clojure -M:test`.
-- Judge shadow-cljs results -> require a full printed summary with at least one test and no failures or errors, not only exit status (`test_runner_test.clj`).
+- Change formatting, lint, test selection or nREPL -> use Clojure. Structural repair already lives in
+  the library: the worker asks verb `repl-check` and never re-reads Clojure in Rust. Do not add
+  tree-sitter or syntax highlighting.
+- Change the CLI contract -> update the Clojure side, the Rust side and both sets of tests.
+- Change the version -> update `VERSION`, `native/Cargo.toml`, `native/src/package.json`,
+  `LIBRARY_VERSION` in `native/src/jvm.rs`, then regenerate the manifest. Publish the jar to Clojars
+  before the extension.
+- Add a reader or regex case -> add it in `test/fixtures/` and run the JVM tests.
 
 ## Commands
 
-- JVM tests -> write Lazytest tests, not `clojure.test`; run `clojure -M:test`.
-- Extension tests -> in `extension/`, run `uv sync`, then `uv run --with pytest --with pyright==1.1.414 pytest tests -q`. No JVM: uses a fake `clojure`. Do not use `vis-agent python`; tests need host operations.
-- Babashka extension tests -> in `extension/babashka/`, run `bb test`. Set `VIS_CLOJURE_BB_JVM_TESTS=1` to also test the released Clojars library.
-- Format -> zprint with `.zprint.edn`; lint -> clj-kondo.
+- JVM tests -> Lazytest, run `clojure -M:test`. Lint -> `clojure -M -m clj-kondo.main --lint src test`.
+- Extension tests -> in `native/`, run `cargo test -j2`. Format -> zprint with `.zprint.edn`;
+  lint -> clj-kondo.
+- Manifest -> in `native/`, run `cargo run --bin vis-lang-clojure -- manifest`, then the same with
+  `--check` before a push.
+- Live check -> install the package into a private `VIS_HOME` and drive it with
+  `vis-agent mcp serve --db $VIS_HOME/probe.db`; see `native/README.md`.

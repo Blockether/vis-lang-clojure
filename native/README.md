@@ -34,6 +34,26 @@ The worker needs `java` and `clojure` on `PATH`. The first call resolves
 `com.blockether:vis-lang-clojure` and `com.blockether:parinferish` from Clojars
 into `~/.m2/repository` and caches the classpath in the session scratch.
 
+## Live check
+
+A private home keeps the probe away from your own Vis state. Copy the runtime in — a symlink is not
+enough, the gateway reads the package tree:
+
+```bash
+export VIS_HOME=$(mktemp -d)/vis
+mkdir -p "$VIS_HOME/runtimes"
+cp -R ~/.vis/runtimes/python "$VIS_HOME/runtimes/python"
+export VIS_GATEWAY_RESOURCES=~/.vis/install/bundles/<bundle>
+export VIS_GATEWAY_START_PORT=0
+vis-agent extension install <package> --global      # answers y to the trust prompt
+vis-agent mcp serve --db "$VIS_HOME/probe.db"       # one tool: py3, in the current folder
+```
+
+Then write a Clojure file with a missing closer from the `py3` tool. `after_edit` repairs it, and a
+file whose repair would delete a delimiter stays as it is and is named in the next prompt. The
+report lives beside the package state, one file per session:
+`extension-state/native/<hash>/vis-lang-clojure/syntax-report-clojure_syntax_tree-<session>.json`.
+
 ## Install
 
 ```bash
