@@ -1,7 +1,8 @@
-//! The JVM that holds the Clojure CLI library for one project.
+//! The JVMs that hold the Clojure CLI library for one project and lane.
 //!
 //! The library is on Clojars. The worker resolves it once per session scratch
-//! and then keeps one JVM per project: a managed nREPL is that JVM's child, so
+//! and then keeps one JVM per project and lane: a managed nREPL is that JVM's
+//! child, so
 //! a REPL started by one call answers the next one. The JVM runs in the session
 //! jail through the SDK shell service, which supervises it and owns its log.
 
@@ -301,6 +302,12 @@ fn java_command() -> String {
     "java".into()
 }
 
+/// The launcher the preamble puts on `JAVA_CMD`. The project's own commands run
+/// it, so the worker checks it before it reuses a kept JVM.
+pub fn launcher(boot: &Path) -> PathBuf {
+    boot.join("jail").join("bin").join("java")
+}
+
 /// Write the sandbox assets next to the boot directory and name the preamble.
 fn write_assets(boot: &Path) -> Result<String> {
     let jail = boot.join("jail");
@@ -308,7 +315,7 @@ fn write_assets(boot: &Path) -> Result<String> {
     fs::create_dir_all(&bin).map_err(|error| io_fault(&error))?;
     for (name, target) in [
         (TRUST, jail.join(TRUST)),
-        (LAUNCHER, bin.join("java")),
+        (LAUNCHER, launcher(boot)),
         (PREAMBLE, jail.join(PREAMBLE)),
     ] {
         let content = asset(name)?;
@@ -395,5 +402,13 @@ mod tests {
         let reader = asset(READER).unwrap();
         assert!(reader.contains("com.blockether.parinferish"));
         assert!(reader.contains("repl-check"));
+    }
+
+    #[test]
+    fn a_kept_jvm_is_checked_against_the_launcher_of_its_boot() {
+        // The project's own commands run this file. A boot directory that a turn
+        // scratch took away leaves a JVM that can start neither a REPL nor its
+        // tests, so the worker names the file it checks before reuse.
+        assert!(launcher(Path::new("/scratch/vis-lang-clojure")).ends_with("jail/bin/java"));
     }
 }

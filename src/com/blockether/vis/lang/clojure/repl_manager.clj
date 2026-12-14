@@ -704,7 +704,7 @@
                                      "message"
                                      (str "nREPL launcher exited before accepting connections"
                                           (when exit (str " (exit " exit ")"))
-                                          ". See log for details.")
+                                          ".")
                                      "exit" exit)
                              (seq tail)
                              (assoc "log_tail" tail)))

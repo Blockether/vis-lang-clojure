@@ -1,4 +1,4 @@
-//! One Clojure CLI JVM per project, and its JSON-lines protocol.
+//! One Clojure CLI JVM per project and lane, and its JSON-lines protocol.
 //!
 //! The SDK shell service starts a command in the calling session's jail and the
 //! gateway supervises it. A started process outlives the call that started it,
@@ -9,7 +9,7 @@
 
 use std::{
     collections::BTreeMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         LazyLock,
         atomic::{AtomicU64, Ordering},
@@ -29,18 +29,43 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long one read waits for the process to say more.
 const POLL: Duration = Duration::from_millis(100);
-/// Verbs that change nothing a retry could duplicate.
-const REPEATABLE: [&str; 4] = ["ping", "format", "lint", "repl-check"];
+/// The lane of a verb, named as `cli.clj` names its lanes.
+///
+/// The library runs one lane at a time and different lanes at the same time.
+/// The SDK lends one process to one caller at a time, so each lane keeps its
+/// own JVM: a lint answers while a test run is still working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    /// What keeps state: evaluation, the REPLs, the tests, formatting.
+    Main,
+    /// The read-only compile verbs. The library throws their namespace away.
+    Check,
+}
 
-/// A kept JVM of one project. The gateway holds the process and its log.
+impl Lane {
+    /// The lane of a request verb.
+    fn of(verb: &str) -> Self {
+        match verb {
+            "lint" | "repl-check" => Self::Check,
+            _ => Self::Main,
+        }
+    }
+}
+
+/// A kept JVM of one project in one lane. The gateway holds the process and its log.
 struct Process {
     /// Taken out to attach the handle to one call, then kept again.
     handle: Option<ShellHandle>,
     /// The name the library gives this session's REPLs.
     session: String,
+    /// The launcher the boot assets wrote. The project's own commands run it,
+    /// so a kept JVM that lost it can start neither a REPL nor its tests.
+    launcher: PathBuf,
 }
 
-static PROCESSES: LazyLock<Mutex<BTreeMap<String, Process>>> =
+static MAIN: LazyLock<Mutex<BTreeMap<String, Process>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static CHECK: LazyLock<Mutex<BTreeMap<String, Process>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -54,8 +79,16 @@ pub async fn call(
     timeout: Duration,
 ) -> Result<Value> {
     let key = root.to_string_lossy().into_owned();
-    let mut processes = PROCESSES.lock().await;
-    let mut process = match processes.remove(&key) {
+    // One JVM per lane, so the lanes never wait for each other.
+    let mut processes = match Lane::of(verb) {
+        Lane::Main => MAIN.lock().await,
+        Lane::Check => CHECK.lock().await,
+    };
+    let held = processes.remove(&key);
+    // A kept JVM serves again only while it runs and still owns the launcher
+    // that the project's own commands start. A dead or unlaunchable one is
+    // dropped here, so no slot keeps a process nobody can use.
+    let mut process = match held {
         Some(mut process) => {
             if alive(cx, &mut process).await {
                 process
@@ -65,30 +98,29 @@ pub async fn call(
         }
         None => start(cx, root).await?,
     };
-    let mut attempt = 0;
-    loop {
-        let answer = request(cx, &mut process, root, verb, arg.clone(), op, timeout).await;
-        // A JVM that ended took its REPLs with it. A read or a format can run
-        // again in a new one; anything else reports what the caller asked.
-        let lost = !alive(cx, &mut process).await;
-        if answer.is_err() && lost && REPEATABLE.contains(&verb) && attempt == 0 {
-            attempt += 1;
-            process = start(cx, root).await?;
-            continue;
-        }
+    // One attempt: a failure carries its cause and is never repeated.
+    let answer = request(cx, &mut process, root, verb, arg, op, timeout).await;
+    if alive(cx, &mut process).await {
         processes.insert(key, process);
-        return answer;
     }
+    answer
 }
 
 /// The projects of this session that keep a JVM. Cheap to ask, no I/O.
 pub async fn served() -> Vec<String> {
-    PROCESSES.lock().await.keys().cloned().collect()
+    let mut roots: Vec<String> = MAIN.lock().await.keys().cloned().collect();
+    for root in CHECK.lock().await.keys() {
+        if !roots.contains(root) {
+            roots.push(root.clone());
+        }
+    }
+    roots
 }
 
 /// Forget every kept process. The gateway ends the JVMs with the session.
 pub async fn forget() {
-    PROCESSES.lock().await.clear();
+    MAIN.lock().await.clear();
+    CHECK.lock().await.clear();
 }
 
 /// Start one JVM for `root` in the session jail and ping it.
@@ -99,6 +131,7 @@ async fn start(cx: &CallContext, root: &Path) -> Result<Process> {
     let mut process = Process {
         handle: Some(task.detach()),
         session: session(cx).await?,
+        launcher: jvm::launcher(&boot),
     };
     request(cx, &mut process, root, "ping", json!({}), "", BOOT_TIMEOUT).await?;
     Ok(process)
@@ -196,8 +229,9 @@ fn reply(answer: Value) -> Result<Value> {
     Err(Error::fault("clojure-error", said, None))
 }
 
-/// Whether the gateway still runs this task. It reads the task once, so a
-/// process that ended between two calls is not reused.
+/// Whether the gateway still runs this task and its launcher still exists. It
+/// reads the task once, so a process that ended between two calls, or a boot
+/// directory that a turn scratch took with it, is not reused.
 async fn alive(cx: &CallContext, process: &mut Process) -> bool {
     let Some(handle) = process.handle.take() else {
         return false;
@@ -206,7 +240,7 @@ async fn alive(cx: &CallContext, process: &mut Process) -> bool {
     let read = task.wait(Some(Duration::from_millis(1))).await;
     let running = task.is_running();
     process.handle = Some(task.detach());
-    read.is_ok() && running
+    read.is_ok() && running && process.launcher.is_file()
 }
 
 /// The handle kept for this project, ready to attach to the current call.
@@ -225,4 +259,30 @@ async fn session(cx: &CallContext) -> Result<String> {
         .and_then(Value::as_str)
         .map(|id| format!("vis-lang-clojure-{id}"))
         .ok_or_else(|| Error::fault("clojure-session", "The worker has no session.", None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CHECK, Lane, MAIN};
+
+    #[test]
+    fn a_lint_and_a_test_run_use_different_jvms() {
+        // Both tools must overlap in one project: a lane each, so no lock is
+        // shared and no call waits for the other.
+        assert_eq!(Lane::of("lint"), Lane::Check);
+        assert_eq!(Lane::of("repl-check"), Lane::Check);
+        assert_eq!(Lane::of("test"), Lane::Main);
+        assert_eq!(Lane::of("repl-eval"), Lane::Main);
+    }
+
+    #[tokio::test]
+    async fn a_lint_answers_while_a_test_run_holds_its_lane() {
+        let lint = CHECK.lock().await;
+        // A test run starts while the lint is in flight: other lane, other JVM.
+        assert!(MAIN.try_lock().is_ok(), "the lanes must not share a lock");
+        // A second lint waits its turn, as the library orders one lane.
+        assert!(CHECK.try_lock().is_err(), "one lane serves one request");
+        drop(lint);
+        assert!(CHECK.try_lock().is_ok(), "the lane is free again");
+    }
 }

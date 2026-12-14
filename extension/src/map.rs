@@ -285,18 +285,33 @@ fn log_lines(fields: &Value) -> Vec<String> {
     lines
 }
 
-/// The error text of a failed REPL start: the cause, the command and the log.
+/// The last line the launcher printed. It names the cause; the command and the
+/// head of the log only say how it started.
+fn last_log_line(fields: &Value) -> Option<String> {
+    fields
+        .get("log_tail")
+        .and_then(Value::as_array)?
+        .iter()
+        .map(text_of)
+        .filter(|line| !line.trim().is_empty())
+        .next_back()
+}
+
+/// The error text of a failed REPL start: one sentence with the cause, then
+/// where the log is. Never the command and never the whole log.
 pub fn start_failure(result: &Value) -> String {
-    let mut lines = vec![match text(result, "message") {
+    let mut said = match text(result, "message") {
         "" => "The nREPL did not start.".to_owned(),
         named => named.to_owned(),
-    }];
-    let command = words(result, "cmd");
-    if !command.is_empty() {
-        lines.push(format!("Command: {}", command.join(" ")));
+    };
+    if let Some(cause) = last_log_line(result) {
+        said.push_str(" — ");
+        said.push_str(&cause);
     }
-    lines.extend(log_lines(result));
-    lines.join("\n")
+    if !text(result, "log").is_empty() {
+        said.push_str(&format!(" (log {})", text(result, "log")));
+    }
+    said
 }
 
 /// A REPL lifecycle answer as a contract session, its detail in plain words.
@@ -341,9 +356,10 @@ pub fn session(result: &Value, directory: &str) -> ReplSession {
         .join(" · ");
     if let Some(failure) = failure
         && !is_running
+        && let Some(cause) = last_log_line(failure)
     {
         detail.push('\n');
-        detail.push_str(&log_lines(failure).join("\n"));
+        detail.push_str(&cause);
     }
     ReplSession {
         language: LANGUAGE.into(),
@@ -412,6 +428,30 @@ pub fn repl_result(
             named => named.to_owned(),
         },
         repairs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::start_failure;
+    use serde_json::json;
+
+    #[test]
+    fn a_failed_repl_start_names_one_cause_and_the_log() {
+        // User report: the failure printed the whole command and the whole tail.
+        let said = start_failure(&json!({
+            "message": "nREPL launcher exited before accepting connections (exit 1).",
+            "cmd": ["clojure", "-M:dev:test:vis/nrepl-launch"],
+            "log": "/tmp/vis-nrepl.log",
+            "log_tail": ["Unexpected argument: --port", "java: No such file or directory"],
+        }));
+        assert_eq!(
+            said,
+            "nREPL launcher exited before accepting connections (exit 1). \
+             — java: No such file or directory (log /tmp/vis-nrepl.log)"
+        );
+        assert!(!said.contains("clojure -M"));
+        assert_eq!(said.lines().count(), 1);
     }
 }
 

@@ -15,6 +15,10 @@ Clojure tools for Vis: the Clojars library in `src/`, and one Rust extension wor
   `test/fixtures/tool_parity.json` and `extension/tests/fixtures/tool_parity.json` hold the same cases.
 - A REPL lives in the JVM of its own project. Every process starts through the SDK shell service, so
   the jail, the log and the exit belong to the gateway.
+- A project keeps one JVM per lane, as `cli.clj` names them: the `repl` lane (evaluation, REPLs,
+  tests, format) and the `lint` lane (lint, reader check). Lanes answer at the same time, so a lint
+  never waits for a test run of the same project; one lane answers one request at a time. A kept JVM
+  is reused only while its process runs and `boot/jail/bin/java` exists.
 - Reflection warnings are errors for native image support (`reflection_test.clj` detects them).
 - Own, reap and report each REPL or test JVM.
 
