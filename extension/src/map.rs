@@ -267,24 +267,6 @@ pub fn test_result(result: &Value, elapsed_ms: u64, root: &str) -> Result<TestRe
     })
 }
 
-/// Where the launcher log is, then its last lines.
-fn log_lines(fields: &Value) -> Vec<String> {
-    let mut lines = Vec::new();
-    if !text(fields, "log").is_empty() {
-        lines.push(format!("Log: {}", text(fields, "log")));
-    }
-    let tail: Vec<String> = fields
-        .get("log_tail")
-        .and_then(Value::as_array)
-        .map(|rows| rows.iter().map(text_of).collect())
-        .unwrap_or_default();
-    if !tail.is_empty() {
-        lines.push("Last output of the launcher:".into());
-        lines.extend(tail);
-    }
-    lines
-}
-
 /// The last line the launcher printed. It names the cause; the command and the
 /// head of the log only say how it started.
 fn last_log_line(fields: &Value) -> Option<String> {
