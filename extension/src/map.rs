@@ -200,6 +200,19 @@ fn rows_sum(measured: &Value, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Keep the cause at the start and the runner summary at the end.
+fn brief_log(output: String, limit: usize) -> String {
+    const GAP: &str = "\n…\n";
+    if output.chars().nth(limit).is_none() {
+        return output;
+    }
+    let head = limit / 4;
+    let tail = limit - head - GAP.chars().count();
+    let start = output.char_indices().nth(head).unwrap().0;
+    let end = output.char_indices().rev().nth(tail - 1).unwrap().0;
+    format!("{}{GAP}{}", &output[..start], &output[end..])
+}
+
 /// A library test answer as a contract result, with its coverage when measured.
 ///
 /// `Err` carries the runner's own output when it stopped before any test ran:
@@ -231,7 +244,7 @@ pub fn test_result(result: &Value, elapsed_ms: u64, root: &str) -> Result<TestRe
     }
     let timed_out = result.get("timed_out").and_then(Value::as_bool) == Some(true);
     if !error.is_empty() && total == 0 && failed == 0 && failures.is_empty() && !timed_out {
-        return Err(output);
+        return Err(brief_log(output, 1000));
     }
     let passed_verdict = result.get("is_pass").and_then(Value::as_bool) == Some(true);
     if !passed_verdict && failed == 0 {
@@ -261,7 +274,7 @@ pub fn test_result(result: &Value, elapsed_ms: u64, root: &str) -> Result<TestRe
         skipped: u32::try_from(skipped).unwrap_or(0),
         duration_ms: elapsed_ms,
         failures,
-        output,
+        output: brief_log(output, 4000),
         is_passed: passed_verdict && failed == 0,
         coverage: measured_coverage,
     })
@@ -275,8 +288,7 @@ fn last_log_line(fields: &Value) -> Option<String> {
         .and_then(Value::as_array)?
         .iter()
         .map(text_of)
-        .filter(|line| !line.trim().is_empty())
-        .next_back()
+        .rfind(|line| !line.trim().is_empty())
 }
 
 /// The error text of a failed REPL start: one sentence with the cause, then
@@ -413,30 +425,6 @@ pub fn repl_result(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::start_failure;
-    use serde_json::json;
-
-    #[test]
-    fn a_failed_repl_start_names_one_cause_and_the_log() {
-        // User report: the failure printed the whole command and the whole tail.
-        let said = start_failure(&json!({
-            "message": "nREPL launcher exited before accepting connections (exit 1).",
-            "cmd": ["clojure", "-M:dev:test:vis/nrepl-launch"],
-            "log": "/tmp/vis-nrepl.log",
-            "log_tail": ["Unexpected argument: --port", "java: No such file or directory"],
-        }));
-        assert_eq!(
-            said,
-            "nREPL launcher exited before accepting connections (exit 1). \
-             — java: No such file or directory (log /tmp/vis-nrepl.log)"
-        );
-        assert!(!said.contains("clojure -M"));
-        assert_eq!(said.lines().count(), 1);
-    }
-}
-
 /// The answer for code the REPL did not get: where it stopped reading, and why.
 pub fn refused(code: &str, problem: &Value, why: &str, session: &ReplSession) -> ReplResult {
     ReplResult {
@@ -459,5 +447,29 @@ pub fn refused(code: &str, problem: &Value, why: &str, session: &ReplSession) ->
         is_running: session.is_running,
         code: code.to_owned(),
         repairs: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::start_failure;
+    use serde_json::json;
+
+    #[test]
+    fn a_failed_repl_start_names_one_cause_and_the_log() {
+        // User report: the failure printed the whole command and the whole tail.
+        let said = start_failure(&json!({
+            "message": "nREPL launcher exited before accepting connections (exit 1).",
+            "cmd": ["clojure", "-M:dev:test:vis/nrepl-launch"],
+            "log": "/tmp/vis-nrepl.log",
+            "log_tail": ["Unexpected argument: --port", "java: No such file or directory"],
+        }));
+        assert_eq!(
+            said,
+            "nREPL launcher exited before accepting connections (exit 1). \
+             — java: No such file or directory (log /tmp/vis-nrepl.log)"
+        );
+        assert!(!said.contains("clojure -M"));
+        assert_eq!(said.lines().count(), 1);
     }
 }

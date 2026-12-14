@@ -281,3 +281,19 @@ fn code_that_cannot_be_repaired_is_not_evaluated() {
     assert!(result.repairs.is_empty());
     assert_eq!(result.code, "(defn add2 [x]");
 }
+
+#[test]
+fn long_test_logs_keep_the_cause_and_summary_within_budget() {
+    let mut entry = case("run_tests", "test");
+    let answer = &mut entry["answers"]["test"];
+    answer["output"] = json!(format!("{}1 failed", "ż".repeat(8000)));
+    let result = map::test_result(answer, 12, "/project").unwrap();
+    assert!(result.output.chars().count() <= 4000);
+    assert!(result.output.ends_with("1 failed"));
+    assert_eq!(result.failures[0].test, "has-label");
+    assert!(result.coverage.is_some());
+    let setup = json!({"error":"Missing runner", "output":answer["output"]});
+    let error = map::test_result(&setup, 1, "/project").unwrap_err();
+    assert!(error.chars().count() <= 1000);
+    assert!(error.contains("Missing runner"));
+}
