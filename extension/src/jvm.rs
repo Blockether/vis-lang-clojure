@@ -10,6 +10,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use vis_extension::services::Shell;
@@ -19,7 +20,7 @@ use vis_lang::run;
 use crate::wire::split_command;
 
 /// Release of `com.blockether/vis-lang-clojure` this worker speaks to.
-pub const LIBRARY_VERSION: &str = "2.1.3";
+pub const LIBRARY_VERSION: &str = "3.0.0";
 /// Release of `com.blockether/parinferish` that checks delimiters in the JVM.
 pub const PARINFERISH_VERSION: &str = "0.2.4";
 /// Minutes without a request after which a kept JVM ends itself.
@@ -31,6 +32,7 @@ const READER: &str = "repl_reader.clj";
 const PREAMBLE: &str = "jvm-preamble.sh";
 const LAUNCHER: &str = "java-launcher";
 const TRUST: &str = "VisTrust.java";
+static CACHE_WRITE: AtomicU64 = AtomicU64::new(0);
 
 /// One JVM to start: the command, its words, its project and its variables.
 pub struct Launch {
@@ -66,7 +68,7 @@ pub async fn boot(cx: &CallContext) -> Result<PathBuf> {
 
 /// What to run for `root`, in the jail, with the assets and classpath written.
 pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch> {
-    let mut env = environment(boot);
+    let env = environment(boot);
     if let Some(configured) = std::env::var("VIS_LANG_CLOJURE_COMMAND")
         .ok()
         .map(|text| split_command(&text))
@@ -82,9 +84,30 @@ pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch
         });
     }
     let classpath = classpath(cx, boot).await?;
+    java_launch(boot, root, env, classpath)
+}
+
+/// The warm-up path never calls the dependency resolver or a custom command.
+pub async fn warm_launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Option<Launch>> {
+    if std::env::var_os("VIS_LANG_CLOJURE_COMMAND").is_some() {
+        return Ok(None);
+    }
+    let Some(classpath) = cached_classpath(cx, boot).await else {
+        return Ok(None);
+    };
+    java_launch(boot, root, environment(boot), classpath).map(Some)
+}
+
+fn java_launch(
+    boot: &Path,
+    root: &Path,
+    mut env: BTreeMap<String, Option<String>>,
+    classpath: String,
+) -> Result<Launch> {
     let java = java_command();
     env.insert("JAVA_CMD".into(), Some(java.clone()));
     let reader = asset(READER)?;
+    let preamble = write_assets(boot)?;
     if cfg!(windows) {
         // Windows has no `/bin/sh`: the flags the preamble sets become arguments.
         let mut args = java_flags(boot);
@@ -103,7 +126,6 @@ pub async fn launch(cx: &CallContext, boot: &Path, root: &Path) -> Result<Launch
             env,
         });
     }
-    let preamble = write_assets(boot)?;
     Ok(Launch {
         command: "/bin/sh".into(),
         args: vec![
@@ -226,16 +248,46 @@ fn environment(boot: &Path) -> BTreeMap<String, Option<String>> {
     ])
 }
 
-/// The classpath of the library plus the reader's parinfer, resolved once.
+/// A cached classpath is usable only if all its entries still exist.
+fn read_classpath(cache: &Path) -> Option<String> {
+    let saved = fs::read_to_string(cache).ok()?;
+    let value = saved.trim();
+    (!value.is_empty()
+        && std::env::split_paths(value).all(|path| path.is_absolute() && path.exists()))
+    .then(|| value.to_owned())
+}
+
+fn classpath_file(directory: &Path) -> PathBuf {
+    directory.join(format!("classpath-{LIBRARY_VERSION}.txt"))
+}
+
+/// Publish the whole classpath at once, even when two lanes resolve it together.
+fn write_classpath(directory: &Path, value: &str) -> io::Result<()> {
+    let next = CACHE_WRITE.fetch_add(1, Ordering::Relaxed);
+    let staged = directory.join(format!(".classpath-{}-{next}.tmp", std::process::id()));
+    let result =
+        fs::write(&staged, value).and_then(|_| fs::rename(&staged, classpath_file(directory)));
+    if result.is_err() {
+        let _ = fs::remove_file(staged);
+    }
+    result
+}
+
+/// Read the session or package cache without asking Clojure to resolve anything.
+async fn cached_classpath(cx: &CallContext, boot: &Path) -> Option<String> {
+    if let Some(local) = read_classpath(&classpath_file(boot)) {
+        return Some(local);
+    }
+    read_classpath(&classpath_file(&cx.state_dir().await.ok()?))
+}
+
+/// The classpath of the library plus the reader's parinfer, resolved explicitly.
 async fn classpath(cx: &CallContext, boot: &Path) -> Result<String> {
-    let cache = boot.join(format!("classpath-{LIBRARY_VERSION}.txt"));
-    if let Ok(text) = fs::read_to_string(&cache)
-        && !text.trim().is_empty()
-    {
-        return Ok(text.trim().to_owned());
+    if let Some(saved) = cached_classpath(cx, boot).await {
+        return Ok(saved);
     }
     let coordinate = format!(
-        "{{:deps {{com.blockether/vis-lang-clojure {{:mvn/version \"{LIBRARY_VERSION}\"}}\
+        "{{:paths [] :deps {{com.blockether/vis-lang-clojure {{:mvn/version \"{LIBRARY_VERSION}\"}}\
          com.blockether/parinferish {{:mvn/version \"{PARINFERISH_VERSION}\"}}}}\
          :mvn/local-repo \"{}\"}}",
         environment(boot)
@@ -278,7 +330,11 @@ async fn classpath(cx: &CallContext, boot: &Path) -> Result<String> {
             None,
         ));
     }
-    fs::write(&cache, format!("{classpath}\n")).map_err(|error| io_fault(&error))?;
+    let saved = format!("{classpath}\n");
+    write_classpath(boot, &saved).map_err(|error| io_fault(&error))?;
+    if let Ok(shared) = cx.state_dir().await {
+        let _ = write_classpath(&shared, &saved);
+    }
     Ok(classpath)
 }
 
@@ -363,6 +419,19 @@ fn io_fault(error: &io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warmup_can_reuse_only_an_existing_classpath() {
+        let root = std::env::temp_dir().join(format!("vis-clj-cache-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("cache directory");
+        let cache = classpath_file(&root);
+        let jar = root.join("clojure.jar");
+        write_classpath(&root, &format!("{}\n", jar.display())).expect("cache file");
+        assert!(read_classpath(&cache).is_none());
+        fs::write(&jar, "").expect("cached jar");
+        assert_eq!(read_classpath(&cache).as_deref(), jar.to_str());
+        fs::remove_dir_all(&root).expect("clean up");
+    }
 
     #[test]
     fn the_environment_names_the_caches_and_the_scratch() {

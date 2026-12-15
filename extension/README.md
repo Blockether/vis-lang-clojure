@@ -30,9 +30,10 @@ cargo run -- manifest           # writes vis-extension.json
 cargo run -- manifest --check   # CI: fails when the file is stale
 ```
 
-The worker needs `java` and `clojure` on `PATH`. The first call resolves
+The worker needs `java` and `clojure` on `PATH`. The first tool call that needs the JVM resolves
 `com.blockether:vis-lang-clojure` and `com.blockether:parinferish` from Clojars
-into `~/.m2/repository` and caches the classpath in the session scratch.
+into `~/.m2/repository` and caches the classpath for later sessions. Automatic warm-up and reader
+hooks only use cached dependencies; they do not resolve missing dependencies.
 
 ## Live check
 
@@ -49,8 +50,9 @@ vis-agent extension install <package> --global      # answers y to the trust pro
 vis-agent mcp serve --db "$VIS_HOME/probe.db"       # one tool: py3, in the current folder
 ```
 
-Then write a Clojure file with a missing closer from the `py3` tool. `after_edit` repairs it, and a
-file whose repair would delete a delimiter stays as it is and is named in the next prompt. The
+First run `print((await clj.check())["text"])` from `py3` to cache the bridge classpath. Then write a Clojure
+file with a missing closer from `py3`. `after_edit` repairs it. If the repair would delete a delimiter,
+the file stays as it is and the next prompt names it. The
 report lives beside the package state, one file per session:
 `extension-state/native/<hash>/vis-lang-clojure/syntax-report-clojure_syntax_tree-<session>.json`.
 

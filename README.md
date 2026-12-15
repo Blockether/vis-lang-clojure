@@ -27,18 +27,29 @@ library from Clojars; Vis grants the extension the Clojure and Maven caches it n
 | Tool | Purpose |
 | --- | --- |
 | `clj.format_code` | Format files or a snippet. Set `is_written=True` to write the changes. |
-| `clj.lint_code` | Run clj-kondo and report reflection warnings. |
+| `clj.check` | Run clj-kondo and report compiler reflection and boxed-math warnings. |
 | `clj.run_tests` | Run project tests. Set `coverage=True` to measure coverage. |
 | `clj.repl_start` | Start a project nREPL for this session. |
-| `clj.repl_status` | Check if the project's REPL is active. |
+| `clj.repl_status` | Read the REPL state: `warming`, `ready`, `busy`, or `stopped`. |
 | `clj.repl_connect` | Attach to an nREPL that is already running. |
 | `clj.repl_eval` | Evaluate Clojure in the live REPL. |
 | `clj.repl_stop` | Stop a managed nREPL or detach from an external one. |
 
 The REPL stays alive between calls, in the JVM of its own project. Code with unbalanced delimiters
 is repaired before it reaches the REPL when the indentation shows the missing closers, and is not
-evaluated when no repair is safe. Results follow the
-[language contract](https://github.com/Blockether/vis/tree/main/crates/sdk/vis-lang).
+evaluated when no repair is safe. The first Vis block in a recognized Clojure project warms the
+bridge JVM in the background if its library classpath is cached. Warm-up does not download anything
+or start an nREPL. Use `clj.repl_start()` or `clj.repl_connect()` to get a live REPL.
+
+Print the `text` field for a short summary. Other fields remain available by key:
+
+```python
+print((await clj.check())["text"])
+status = await clj.repl_status()
+print(status["state"])
+```
+
+Results follow the [language contract](https://github.com/Blockether/vis/tree/main/crates/sdk/vis-lang).
 
 ## The library
 

@@ -2,10 +2,57 @@
   "alias": "clj",
   "category": "tools",
   "contract_version": 2,
-  "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
+  "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo and compiler checks, reader syntax checks, test runs and an nREPL.",
   "groups": [
     {
       "methods": [
+        {
+          "activity": {
+            "label": "Check Clojure code",
+            "presenter": "lint"
+          },
+          "doc": "Check Clojure with clj-kondo and compiler diagnostics.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
+          "id": "check",
+          "parameters": [
+            {
+              "aliases": [
+                "path",
+                "file",
+                "files"
+              ],
+              "default": [],
+              "doc": "Files or directories to lint.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "array",
+                "string",
+                "null"
+              ]
+            },
+            {
+              "aliases": [
+                "code"
+              ],
+              "default": "",
+              "doc": "Check this text instead of files.",
+              "name": "source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Project directory; inferred from paths when empty.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/lint_result"
+          },
+          "tag": "verification"
+        },
         {
           "activity": {
             "label": "Format Clojure code",
@@ -55,53 +102,6 @@
             "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"
           },
           "tag": "mutation"
-        },
-        {
-          "activity": {
-            "label": "Lint Clojure code",
-            "presenter": "lint"
-          },
-          "doc": "Lint Clojure with clj-kondo, plus the compiler's reflection warnings.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
-          "id": "lint_code",
-          "parameters": [
-            {
-              "aliases": [
-                "path",
-                "file",
-                "files"
-              ],
-              "default": [],
-              "doc": "Files or directories to lint.",
-              "name": "paths",
-              "required": false,
-              "type": [
-                "array",
-                "string",
-                "null"
-              ]
-            },
-            {
-              "aliases": [
-                "code"
-              ],
-              "default": "",
-              "doc": "Lint this text instead of files.",
-              "name": "source",
-              "required": false,
-              "type": "string"
-            },
-            {
-              "default": "",
-              "doc": "Project directory; inferred from paths when empty.",
-              "name": "cwd",
-              "required": false,
-              "type": "string"
-            }
-          ],
-          "result": {
-            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/lint_result"
-          },
-          "tag": "verification"
         },
         {
           "activity": {
@@ -227,7 +227,7 @@
             "presenter": "generic",
             "show_start": false
           },
-          "doc": "Whether this project has a live REPL, and what launched it.",
+          "doc": "Read the project REPL state: warming, ready, busy, or stopped.",
           "id": "repl_status",
           "parameters": [
             {
@@ -489,5 +489,5 @@
     "handler": "prompt"
   },
   "tools": [],
-  "version": "2.1.3"
+  "version": "3.0.0"
 }

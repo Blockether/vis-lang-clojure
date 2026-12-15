@@ -51,11 +51,11 @@
   },
   {
     "activity": {
-      "label": "Lint Clojure code",
+      "label": "Check Clojure code",
       "presenter": "lint"
     },
-    "doc": "Lint Clojure with clj-kondo, plus the compiler's reflection warnings.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
-    "id": "lint_code",
+    "doc": "Check Clojure with clj-kondo and compiler diagnostics.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
+    "id": "check",
     "parameters": [
       {
         "aliases": [
@@ -78,7 +78,7 @@
           "code"
         ],
         "default": "",
-        "doc": "Lint this text instead of files.",
+        "doc": "Check this text instead of files.",
         "name": "source",
         "required": false,
         "type": "string"
@@ -274,7 +274,7 @@
       "presenter": "generic",
       "show_start": false
     },
-    "doc": "Whether this project has a live REPL, and what launched it.",
+    "doc": "Read the project REPL state: warming, ready, busy, or stopped.",
     "id": "repl_status",
     "parameters": [
       {

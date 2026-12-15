@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vis_extension::{CallContext, Error, Result};
 
-use crate::bridge;
+use crate::{bridge, tools::MARKERS};
 
 /// Key the workspace stamp is kept under between calls, per session.
 pub const TREE: &str = "clojure_syntax_tree";
@@ -74,10 +74,22 @@ pub struct Report {
 /// Record the workspace before a block can write to it.
 pub async fn before_block(cx: &CallContext) -> Result<Value> {
     let root = workspace(cx).await?;
+    if recognized(&root)
+        && let Err(error) = bridge::warm(cx, &root).await
+    {
+        eprintln!("vis-lang-clojure: the bridge did not warm up: {error}");
+    }
     let key = state_key(cx).await;
     let tree = walk(&root);
     cx.state_set(&key, tree).await?;
     Ok(Value::Null)
+}
+
+/// A Git checkout alone is not a Clojure project.
+fn recognized(root: &Path) -> bool {
+    MARKERS
+        .iter()
+        .any(|&marker| marker != ".git" && root.join(marker).is_file())
 }
 
 /// Check and repair what a block wrote, and keep the report for the next request.
@@ -142,25 +154,24 @@ pub async fn check(cx: &CallContext, root: &Path, changed: &[String]) -> Report 
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
-        report.checked = true;
         let asked = json!({"code": text});
-        let answer = match bridge::call(
+        let answer = match bridge::read_cached(
             cx,
             root,
-            "repl-check",
             asked,
-            "",
             std::time::Duration::from_secs(CHECK_TIMEOUT_S),
         )
         .await
         {
-            Ok(answer) => answer,
+            Ok(Some(answer)) => answer,
+            Ok(None) => break,
             Err(error) => {
                 // Without a reader the guard allows the edit; it never guesses a repair.
                 eprintln!("vis-lang-clojure: {relative} was not checked: {error}");
                 continue;
             }
         };
+        report.checked = true;
         if let Some(problem) = answer.get("problem").filter(|problem| !problem.is_null()) {
             report.broken.push(Broken {
                 path: relative.clone(),
@@ -384,6 +395,19 @@ mod tests {
         assert_eq!(tree.keys().collect::<Vec<_>>(), ["src/app/core.clj"]);
         assert_eq!(tree["src/app/core.clj"].len, 14);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_git_repo_without_a_clojure_marker_is_not_a_warmup_target() {
+        let root = std::env::temp_dir().join(format!("vis-clj-project-{}", std::process::id()));
+        fs::create_dir_all(root.join(".git")).expect("git directory");
+        assert!(!recognized(&root));
+        fs::create_dir_all(root.join("deps.edn")).expect("not a file");
+        assert!(!recognized(&root));
+        fs::remove_dir(root.join("deps.edn")).expect("remove marker directory");
+        fs::write(root.join("deps.edn"), "{}").expect("marker file");
+        assert!(recognized(&root));
+        fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]

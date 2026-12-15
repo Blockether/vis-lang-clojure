@@ -44,7 +44,7 @@ pub struct Plan<'a> {
 pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
     match id {
         "format_code" => format_code(args, plan),
-        "lint_code" => Ok(lint_code(args)),
+        "check" => Ok(check(args)),
         "run_tests" => Ok(run_tests(args)),
         "repl_start" => Ok(repl_start(args)),
         "repl_status" => Ok(Ask::repl("status", json!({}))),
@@ -83,7 +83,7 @@ fn format_code(args: &Value, plan: &Plan<'_>) -> Result<Ask> {
 }
 
 /// A lint of the given source, of the given paths, or of the whole project.
-fn lint_code(args: &Value) -> Ask {
+fn check(args: &Value) -> Ask {
     let paths = list(args, "paths");
     let source = text(args, "source").unwrap_or_default();
     let arg = if !source.is_empty() {

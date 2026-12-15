@@ -8,10 +8,10 @@
 //! one of its tasks.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
-        LazyLock,
+        LazyLock, Mutex as SyncMutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
@@ -68,6 +68,93 @@ static MAIN: LazyLock<Mutex<BTreeMap<String, Process>>> =
 static CHECK: LazyLock<Mutex<BTreeMap<String, Process>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+static WARMED: LazyLock<SyncMutex<BTreeSet<String>>> =
+    LazyLock::new(|| SyncMutex::new(BTreeSet::new()));
+static REPLS: LazyLock<SyncMutex<BTreeMap<String, Value>>> =
+    LazyLock::new(|| SyncMutex::new(BTreeMap::new()));
+
+/// Start only the bridge, with a classpath resolved by an earlier explicit call.
+/// The gateway starts the shell now; the JVM boots while the block runs.
+pub async fn warm(cx: &CallContext, root: &Path) -> Result<()> {
+    let key = root.to_string_lossy().into_owned();
+    if !WARMED.lock().unwrap().insert(key.clone()) {
+        return Ok(());
+    }
+    let Ok(mut processes) = MAIN.try_lock() else {
+        return Ok(());
+    };
+    if processes.contains_key(&key) {
+        return Ok(());
+    }
+    let boot = jvm::boot(cx).await?;
+    if let Some(launch) = jvm::warm_launch(cx, &boot, root).await? {
+        processes.insert(key, spawn(cx, &boot, &launch).await?);
+    }
+    Ok(())
+}
+
+/// Status must not start a JVM, or queue behind work in the REPL lane.
+pub async fn repl_status(cx: &CallContext, root: &Path) -> Result<Value> {
+    let key = root.to_string_lossy().into_owned();
+    let Ok(mut processes) = MAIN.try_lock() else {
+        return Ok(REPLS.lock().unwrap().get(&key).cloned().unwrap_or_default());
+    };
+    if !REPLS.lock().unwrap().contains_key(&key) {
+        return Ok(Value::Null);
+    }
+    let Some(process) = processes.get_mut(&key) else {
+        return Ok(Value::Null);
+    };
+    if !alive(cx, process).await {
+        processes.remove(&key);
+        REPLS.lock().unwrap().remove(&key);
+        return Ok(Value::Null);
+    }
+    let answer = request(
+        cx,
+        process,
+        root,
+        "repl",
+        json!({}),
+        "status",
+        DEFAULT_TIMEOUT,
+    )
+    .await?;
+    REPLS.lock().unwrap().insert(key, answer.clone());
+    Ok(answer)
+}
+
+/// What status callers can observe while a command holds the main lane.
+fn in_flight(previous: &Value, verb: &str, op: &str, root: &str) -> Option<Value> {
+    let status = previous.get("status").and_then(Value::as_str);
+    if verb == "repl" && op == "start" && !matches!(status, Some("up" | "starting")) {
+        return Some(json!({"result": "status", "status": "starting", "cwd": root}));
+    }
+    if verb == "repl-eval" && status == Some("up") {
+        let mut busy = previous.clone();
+        busy["result"] = json!("status");
+        busy["status"] = json!("busy");
+        return Some(busy);
+    }
+    None
+}
+
+/// Restore the previous snapshot when a request finishes or is cancelled.
+struct Activity<'a> {
+    key: &'a str,
+    previous: Option<Value>,
+}
+
+impl Drop for Activity<'_> {
+    fn drop(&mut self) {
+        let mut repls = REPLS.lock().unwrap();
+        if let Some(previous) = self.previous.take() {
+            repls.insert(self.key.to_owned(), previous);
+        } else {
+            repls.remove(self.key);
+        }
+    }
+}
 
 /// Call one verb of the Clojure library for `root`, starting its JVM when needed.
 pub async fn call(
@@ -78,32 +165,83 @@ pub async fn call(
     op: &str,
     timeout: Duration,
 ) -> Result<Value> {
+    call_inner(cx, root, (verb, op), arg, timeout, false)
+        .await?
+        .ok_or(Error::InvalidResult)
+}
+
+/// The edit hook may read source but must not resolve a library on its own.
+pub async fn read_cached(
+    cx: &CallContext,
+    root: &Path,
+    arg: Value,
+    timeout: Duration,
+) -> Result<Option<Value>> {
+    call_inner(cx, root, ("repl-check", ""), arg, timeout, true).await
+}
+
+async fn call_inner(
+    cx: &CallContext,
+    root: &Path,
+    (verb, op): (&str, &str),
+    arg: Value,
+    timeout: Duration,
+    cache_only: bool,
+) -> Result<Option<Value>> {
     let key = root.to_string_lossy().into_owned();
     // One JVM per lane, so the lanes never wait for each other.
     let mut processes = match Lane::of(verb) {
         Lane::Main => MAIN.lock().await,
         Lane::Check => CHECK.lock().await,
     };
-    let held = processes.remove(&key);
-    // A kept JVM serves again only while it runs and still owns the launcher
-    // that the project's own commands start. A dead or unlaunchable one is
-    // dropped here, so no slot keeps a process nobody can use.
+    let mut activity = if matches!(verb, "repl" | "repl-eval") {
+        let mut repls = REPLS.lock().unwrap();
+        let previous = repls.get(&key).cloned();
+        if let Some(state) = in_flight(previous.as_ref().unwrap_or(&Value::Null), verb, op, &key) {
+            repls.insert(key.clone(), state);
+        }
+        Some(Activity {
+            key: &key,
+            previous,
+        })
+    } else {
+        None
+    };
+    // A kept JVM serves again only while it runs and still owns the launcher.
+    let mut held = processes.remove(&key);
+    if let Some(process) = held.as_mut()
+        && !alive(cx, process).await
+    {
+        held = None;
+    }
     let mut process = match held {
-        Some(mut process) => {
-            if alive(cx, &mut process).await {
-                process
-            } else {
-                start(cx, root).await?
-            }
+        Some(process) => process,
+        None if cache_only => {
+            let boot = jvm::boot(cx).await?;
+            let Some(launch) = jvm::warm_launch(cx, &boot, root).await? else {
+                return Ok(None);
+            };
+            spawn(cx, &boot, &launch).await?
         }
         None => start(cx, root).await?,
     };
     // One attempt: a failure carries its cause and is never repeated.
     let answer = request(cx, &mut process, root, verb, arg, op, timeout).await;
-    if alive(cx, &mut process).await {
+    if let Some(activity) = activity.as_mut()
+        && verb == "repl"
+        && let Ok(answer) = &answer
+    {
+        activity.previous = Some(answer.clone());
+    }
+    let running = alive(cx, &mut process).await;
+    if !running && let Some(activity) = activity.as_mut() {
+        activity.previous = None;
+    }
+    drop(activity);
+    if running {
         processes.insert(key, process);
     }
-    answer
+    answer.map(Some)
 }
 
 /// The projects of this session that keep a JVM. Cheap to ask, no I/O.
@@ -121,20 +259,28 @@ pub async fn served() -> Vec<String> {
 pub async fn forget() {
     MAIN.lock().await.clear();
     CHECK.lock().await.clear();
+    WARMED.lock().unwrap().clear();
+    REPLS.lock().unwrap().clear();
 }
 
 /// Start one JVM for `root` in the session jail and ping it.
 async fn start(cx: &CallContext, root: &Path) -> Result<Process> {
     let boot = jvm::boot(cx).await?;
     let launch = jvm::launch(cx, &boot, root).await?;
-    let task = jvm::shell(cx, &launch).wait(Some(Duration::ZERO)).await?;
-    let mut process = Process {
-        handle: Some(task.detach()),
-        session: session(cx).await?,
-        launcher: jvm::launcher(&boot),
-    };
+    let mut process = spawn(cx, &boot, &launch).await?;
     request(cx, &mut process, root, "ping", json!({}), "", BOOT_TIMEOUT).await?;
     Ok(process)
+}
+
+/// Start the shell without waiting for the JVM's first response.
+async fn spawn(cx: &CallContext, boot: &Path, launch: &jvm::Launch) -> Result<Process> {
+    let session = session(cx).await?;
+    let task = jvm::shell(cx, launch).wait(Some(Duration::ZERO)).await?;
+    Ok(Process {
+        handle: Some(task.detach()),
+        session,
+        launcher: jvm::launcher(boot),
+    })
 }
 
 /// Send one request and wait for its answer.
@@ -263,7 +409,8 @@ async fn session(cx: &CallContext) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHECK, Lane, MAIN};
+    use super::{CHECK, Lane, MAIN, in_flight};
+    use serde_json::{Value, json};
 
     #[test]
     fn a_lint_and_a_test_run_use_different_jvms() {
@@ -273,6 +420,20 @@ mod tests {
         assert_eq!(Lane::of("repl-check"), Lane::Check);
         assert_eq!(Lane::of("test"), Lane::Main);
         assert_eq!(Lane::of("repl-eval"), Lane::Main);
+    }
+
+    #[test]
+    fn status_reports_start_and_eval_without_waiting_for_the_lane() {
+        let warming = in_flight(&Value::Null, "repl", "start", "/project").expect("warming");
+        assert_eq!(warming["status"], "starting");
+        assert!(in_flight(&Value::Null, "repl-eval", "", "/project").is_none());
+
+        let live = json!({"id": "project", "result": "started", "status": "up", "port": 7888});
+        assert!(in_flight(&live, "repl", "start", "/project").is_none());
+        let busy = in_flight(&live, "repl-eval", "", "/project").expect("busy");
+        assert_eq!(busy["status"], "busy");
+        assert_eq!(busy["port"], 7888);
+        assert_eq!(live["status"], "up");
     }
 
     #[tokio::test]

@@ -22,8 +22,8 @@ use crate::{
     request::{self, Ask, Plan},
 };
 
-/// Files that name the root of a Clojure project.
-const MARKERS: [&str; 6] = [
+/// Files that name a Clojure project. A Git root is a fallback for explicit tools.
+pub(crate) const MARKERS: [&str; 6] = [
     "deps.edn",
     "project.clj",
     "shadow-cljs.edn",
@@ -38,7 +38,7 @@ const CHECK_TIMEOUT_S: u64 = 60;
 pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
     match id {
         "format_code" => format_code(cx, &args).await,
-        "lint_code" => lint_code(cx, &args).await,
+        "check" => check(cx, &args).await,
         "run_tests" => run_tests(cx, &args).await,
         "repl_start" => repl_start(cx, &args).await,
         "repl_status" | "repl_stop" | "repl_connect" => repl_op(cx, id, &args).await,
@@ -68,9 +68,9 @@ async fn format_code(cx: &CallContext, args: &Value) -> Result<Value> {
     }
 }
 
-/// Lint a source string, the files a caller named, or the project's sources.
-async fn lint_code(cx: &CallContext, args: &Value) -> Result<Value> {
-    let (root, ask) = rooted_ask(cx, "lint_code", args).await?;
+/// Check source with clj-kondo and the compiler.
+async fn check(cx: &CallContext, args: &Value) -> Result<Value> {
+    let (root, ask) = rooted_ask(cx, "check", args).await?;
     let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
     encode(map::lint(&answer))
 }
@@ -112,7 +112,11 @@ async fn repl_start(cx: &CallContext, args: &Value) -> Result<Value> {
 /// Ask the project's kept JVM about its REPL, or attach it to another.
 async fn repl_op(cx: &CallContext, id: &str, args: &Value) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, id, args).await?;
-    let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
+    let answer = if id == "repl_status" {
+        bridge::repl_status(cx, &root).await?
+    } else {
+        send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?
+    };
     encode(map::session(&answer, &root.to_string_lossy()))
 }
 
@@ -257,47 +261,22 @@ async fn eval_root(cx: &CallContext, cwd: &str) -> Result<PathBuf> {
 
 /// The REPL status of a project, or a session that says it is down.
 async fn status_session(cx: &CallContext, root: &Path) -> Result<vis_lang::results::ReplSession> {
-    if !has_repl(cx, root).await {
-        return Ok(map::session(&Value::Null, &root.to_string_lossy()));
-    }
-    let result = bridge::call(
-        cx,
-        root,
-        "repl",
-        json!({}),
-        "status",
-        bridge::DEFAULT_TIMEOUT,
-    )
-    .await?;
+    let result = bridge::repl_status(cx, root).await?;
     Ok(map::session(&result, &root.to_string_lossy()))
 }
 
 /// True when the kept JVM of `root` runs a REPL. It never starts one.
 async fn has_repl(cx: &CallContext, root: &Path) -> bool {
-    let live = bridge::served()
+    bridge::repl_status(cx, root)
         .await
-        .iter()
-        .any(|one| Path::new(one) == root);
-    if !live {
-        return false;
-    }
-    bridge::call(
-        cx,
-        root,
-        "repl",
-        json!({}),
-        "status",
-        bridge::DEFAULT_TIMEOUT,
-    )
-    .await
-    .ok()
-    .and_then(|result| {
-        result
-            .get("status")
-            .and_then(Value::as_str)
-            .map(|status| status == "up")
-    })
-    .unwrap_or(false)
+        .ok()
+        .and_then(|result| {
+            result
+                .get("status")
+                .and_then(Value::as_str)
+                .map(|status| matches!(status, "up" | "starting" | "busy"))
+        })
+        .unwrap_or(false)
 }
 
 /// The nearest Clojure project of the session working copy.

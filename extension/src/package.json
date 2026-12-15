@@ -2,7 +2,7 @@
   "alias": "clj",
   "category": "tools",
   "contract_version": 2,
-  "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo lint, reader syntax checks, test runs and an nREPL.",
+  "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo and compiler checks, reader syntax checks, test runs and an nREPL.",
   "hooks": [
     {
       "handler": "before_block",
@@ -75,5 +75,5 @@
       }
     ]
   },
-  "version": "2.1.3"
+  "version": "3.0.0"
 }

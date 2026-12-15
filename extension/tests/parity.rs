@@ -124,7 +124,7 @@ fn the_verb_of_every_tool_is_the_one_the_library_answers() {
         verbs.push((tool.to_owned(), ask.verb, ask.op));
     }
     assert!(verbs.contains(&("format_code".into(), "format", "")));
-    assert!(verbs.contains(&("lint_code".into(), "lint", "")));
+    assert!(verbs.contains(&("check".into(), "lint", "")));
     assert!(verbs.contains(&("run_tests".into(), "test", "")));
     assert!(verbs.contains(&("repl_start".into(), "repl", "start")));
     assert!(verbs.contains(&("repl_status".into(), "repl", "status")));
@@ -160,7 +160,7 @@ fn formatted_files_report_what_changed_and_what_was_written() {
 
 #[test]
 fn a_lint_keeps_the_findings_its_linter_reported() {
-    let entry = case("lint_code", "lint");
+    let entry = case("check", "lint");
     let result = map::lint(&entry["answers"]["lint"]);
     assert_eq!(result.files, 1);
     assert_eq!(result.diagnostics.len(), 2);
@@ -211,11 +211,36 @@ fn a_stopped_repl_says_why_its_last_start_failed() {
     let entry = case("repl_status", "repl:status");
     let session = map::session(&entry["answers"]["repl:status"], "/project");
     assert!(!session.is_running);
+    assert_eq!(session.state, "stopped");
     assert!(
         session.detail.contains("last start failed (exit 7)"),
         "{}",
         session.detail
     );
+}
+
+#[test]
+fn a_printable_result_keeps_its_typed_fields() {
+    let answer = json!({"result": "status", "status": "up"});
+    let plain = serde_json::to_value(map::session(&answer, "/project")).unwrap();
+    let printed = vis_lang::present(plain);
+    assert_eq!(printed["state"], "ready");
+    assert_eq!(printed["language"], "clojure");
+    assert!(printed["text"].as_str().is_some_and(|s| !s.is_empty()));
+}
+
+#[test]
+fn a_repl_session_reports_all_four_states() {
+    for (status, state, is_running) in [
+        ("starting", "warming", false),
+        ("up", "ready", true),
+        ("busy", "busy", true),
+        ("down", "stopped", false),
+    ] {
+        let session = map::session(&json!({"result": "status", "status": status}), "/project");
+        assert_eq!(session.state, state);
+        assert_eq!(session.is_running, is_running);
+    }
 }
 
 #[test]

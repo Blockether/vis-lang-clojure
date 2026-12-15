@@ -51,7 +51,7 @@
     "error": "format_code requires paths or source, not both"
   },
   {
-    "tool": "lint_code",
+    "tool": "check",
     "options": {
       "path": "src/a.clj"
     },
@@ -84,7 +84,7 @@
     }
   },
   {
-    "tool": "lint_code",
+    "tool": "check",
     "options": {
       "paths": [
         "src/a.clj"

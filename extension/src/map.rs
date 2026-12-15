@@ -310,9 +310,15 @@ pub fn start_failure(result: &Value) -> String {
 
 /// A REPL lifecycle answer as a contract session, its detail in plain words.
 pub fn session(result: &Value, directory: &str) -> ReplSession {
-    let is_running = text(result, "status") == "up";
+    let state = match text(result, "status") {
+        "starting" => "warming",
+        "up" => "ready",
+        "busy" => "busy",
+        _ => "stopped",
+    };
+    let is_running = matches!(state, "ready" | "busy");
     let happened = match text(result, "result") {
-        "status" => if is_running { "running" } else { "not running" }.to_owned(),
+        "status" => state.to_owned(),
         named => named.to_owned(),
     };
     let mut detail = vec![happened.replace('-', " ")];
@@ -366,6 +372,7 @@ pub fn session(result: &Value, directory: &str) -> ReplSession {
             named => named.to_owned(),
         },
         command: words(result, "cmd"),
+        state: state.into(),
         is_running,
         detail,
     }

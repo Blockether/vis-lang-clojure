@@ -136,7 +136,7 @@ mod tests {
             ids,
             [
                 "format_code",
-                "lint_code",
+                "check",
                 "run_tests",
                 "repl_start",
                 "repl_status",

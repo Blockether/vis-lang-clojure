@@ -630,7 +630,7 @@
          (lint/merge-results))))
 
 (defn clj-lint-fn
-  "clj-kondo lint for the `lint` verb (`clj.lint_code`). Accepts:
+  "clj-kondo lint for the `lint` verb (`clj.check`). Accepts:
      - a raw code string / {\"code\": ...}  -> lint it on stdin
      - {\"path\": \"src/foo.clj\"}           -> lint that file
      - {\"paths\": [\"src\", \"test\"]}        -> lint those paths

@@ -32,7 +32,9 @@ impl Tool for CljTool {
     fn call<'a>(&'a self, context: &'a CallContext, arguments: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args = declaration::normalize(self.row, arguments)?;
-            tools::call(context, self.id(), args).await
+            tools::call(context, self.id(), args)
+                .await
+                .map(vis_lang::present)
         })
     }
 

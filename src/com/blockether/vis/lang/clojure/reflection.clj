@@ -4,7 +4,7 @@
 
    Unlike clj-kondo (static analysis over source text), these warnings only
    exist at COMPILE time: the compiler emits them while it resolves interop /
-   code. So this provider COMPILES whatever the lint TARGETS — a `lint_code` code
+   code. So this provider COMPILES whatever the lint TARGETS — a `check` code
    string, or each source file being linted — in a throwaway namespace that is
    torn down afterwards, so the running system is never mutated and nothing leaks.
 
