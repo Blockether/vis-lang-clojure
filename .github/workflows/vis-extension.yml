@@ -51,12 +51,8 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          set -euo pipefail
-          mkdir -p staging/bin
-          cp vis-extension.json staging/
-          cp target/release/vis-lang-clojure.exe staging/bin/
-          cd staging
-          tar -a -cf "../vis-lang-clojure-$TARGET.zip" vis-extension.json bin/vis-lang-clojure.exe
+          python pack_windows.py "vis-lang-clojure-$TARGET.zip"
+          python -m zipfile -t "vis-lang-clojure-$TARGET.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: vis-lang-clojure-${{ matrix.target }}

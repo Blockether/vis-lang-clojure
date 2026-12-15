@@ -20,7 +20,7 @@ use vis_lang::run;
 use crate::wire::split_command;
 
 /// Release of `com.blockether/vis-lang-clojure` this worker speaks to.
-pub const LIBRARY_VERSION: &str = "3.0.0";
+pub const LIBRARY_VERSION: &str = "3.0.1";
 /// Release of `com.blockether/parinferish` that checks delimiters in the JVM.
 pub const PARINFERISH_VERSION: &str = "0.2.4";
 /// Minutes without a request after which a kept JVM ends itself.
