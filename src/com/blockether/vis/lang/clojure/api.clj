@@ -546,7 +546,8 @@
          (not (false? (get arg "write")))
 
          path-word?
-         (fn [p] (and (string? p) (not (str/blank? p))))
+         (fn [p]
+           (and (string? p) (not (str/blank? p))))
 
          resolve-path
          (fn [p]
@@ -567,9 +568,14 @@
                          (or has-code? (not (boolean? (get arg "write")))))))
        (throw (ex-info "format requires exactly one valid target" {:type :clj/bad-args})))
      (when (and path (not (.isFile ^java.io.File path)))
-       (throw (ex-info (str "format target is not an existing file: " named) {:type :clj/bad-args})))
-     (doseq [p paths
-             :let [^java.io.File f (resolve-path p)]]
+       (throw (ex-info (str "format target is not an existing file: " named)
+                       {:type :clj/bad-args})))
+     (doseq [p
+             paths
+
+             :let [^java.io.File f
+                   (resolve-path p)]]
+
        (when-not (or (.isFile f) (.isDirectory f))
          (throw (ex-info (str "format target is not an existing file or directory: " p)
                          {:type :clj/bad-args}))))

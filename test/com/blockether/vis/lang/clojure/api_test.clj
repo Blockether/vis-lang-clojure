@@ -33,19 +33,25 @@
         (expect (= "" (get r "text")))
         (expect (not (contains? r "wrote")))))
   (it "rejects invalid JVM requests before writing any file"
-      (let [dir (temp-dir)
-            file (io/file dir "sample.clj")
-            code "(defn f [x]\n(* x 2))"
-            env {:workspace/root (str dir)}]
+      (let [dir
+            (temp-dir)
+
+            file
+            (io/file dir "sample.clj")
+
+            code
+            "(defn f [x]\n(* x 2))"
+
+            env
+            {:workspace/root (str dir)}]
+
         (spit file code)
         (doseq [arg [{} {"paths" []} {"paths" ["sample.clj" " "]}
-                     {"paths" ["sample.clj" "missing.clj"]}
-                     {"code" "" "paths" []} {"code" "" "paths" ["sample.clj"]}
-                     {"paths" ["sample.clj"] "write" "false"}
+                     {"paths" ["sample.clj" "missing.clj"]} {"code" "" "paths" []}
+                     {"code" "" "paths" ["sample.clj"]} {"paths" ["sample.clj"] "write" "false"}
                      {"paths" ["sample.clj"] "is_written" false}]]
-          (expect (try (api/clj-format-fn env arg)
-                       false
-                       (catch clojure.lang.ExceptionInfo _ true)) (pr-str arg))
+          (expect (try (api/clj-format-fn env arg) false (catch clojure.lang.ExceptionInfo _ true))
+                  (pr-str arg))
           (expect (= code (slurp file))))))
   (it "leaves missing delimiters for the repair hook, not the formatter"
       (let [code

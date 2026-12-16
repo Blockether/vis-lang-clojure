@@ -247,7 +247,7 @@
                                                          (vals m))]
 
                               (assoc (if (or (>= (count m) (long result-cache-limit))
-                                             (> (+ retained-bytes out-bytes)
+                                             (> (+ (long retained-bytes) out-bytes)
                                                 (long result-cache-byte-limit)))
                                        {}
                                        m)
