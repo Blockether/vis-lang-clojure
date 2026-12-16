@@ -47,6 +47,10 @@ pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
         "check" => Ok(check(args)),
         "run_tests" => Ok(run_tests(args)),
         "repl_start" => Ok(repl_start(args)),
+        "repl_refresh" => Ok(Ask::repl(
+            "refresh",
+            json!({"namespaces": list(args, "namespaces")}),
+        )),
         "repl_status" => Ok(Ask::repl("status", json!({}))),
         "repl_stop" => Ok(repl_stop(args)),
         "repl_connect" => Ok(repl_connect(args)),
@@ -124,6 +128,9 @@ fn check(args: &Value) -> Ask {
 fn run_tests(args: &Value) -> Ask {
     let paths = list(args, "paths");
     let mut arg = Map::new();
+    if flag(args, "affected") {
+        arg.insert("fresh".into(), json!(true));
+    }
     if !paths.is_empty() {
         arg.insert("paths".into(), json!(paths));
     }

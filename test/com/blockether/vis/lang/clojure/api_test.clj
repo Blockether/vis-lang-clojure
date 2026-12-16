@@ -2,7 +2,10 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.lang.clojure.api :as api]
-            [lazytest.core :refer [defdescribe expect it]])
+            [com.blockether.vis.lang.clojure.nrepl-client :as nc]
+            [com.blockether.vis.lang.clojure.repl-manager :as repl-manager]
+            [lazytest.core :refer [defdescribe expect it]]
+            [nrepl.server :as server])
   (:import (java.nio.file Files LinkOption)
            (java.nio.file.attribute FileAttribute PosixFilePermissions)))
 
@@ -16,6 +19,51 @@
   [envelope]
   (expect (:success? envelope) (pr-str envelope))
   (:result envelope))
+
+(defdescribe
+  refresh-test
+  (it
+    "routes refresh to the session JVM and keeps the original nREPL eval history"
+    (let [srv
+          (server/start-server :port 0)
+
+          port
+          (:port srv)
+
+          eval!
+          #(get (nc/eval! {:port port :code %}) "value")
+
+          env
+          {:workspace/root "." :session-id "refresh-test"}
+
+          ns-name
+          "com.blockether.vis.lang.clojure.refresh-fixture"
+
+          source
+          (str (.getCanonicalFile (io/file
+                                    "test/com/blockether/vis/lang/clojure/refresh_fixture.clj")))
+
+          changes
+          (fn [paths]
+            {"changes" {"complete" true "paths" paths "revision" "test-revision"}})]
+
+      (try (with-redefs [repl-manager/live-repl-for-dir (constantly {:port port})]
+             (expect (= "42"
+                        (eval! (str "(do (require '"
+                                    ns-name
+                                    ") (def user-refresh-value 42) user-refresh-value)"))))
+             (alter-var-root (ns-resolve (symbol ns-name) 'observed) (constantly :stale))
+             (expect (try
+                       (api/repl-start-fn env "refresh" (changes [source (str source ".deleted")]))
+                       false
+                       (catch clojure.lang.ExceptionInfo _ true)))
+             (expect (= :stale (var-get (ns-resolve (symbol ns-name) 'observed))))
+             (let [answer (result (api/repl-start-fn env "refresh" (changes [source])))]
+               (expect (= [ns-name] (:reloaded answer)))
+               (expect (= "test-revision" (:revision answer))))
+             (expect (= "[42 42]" (eval! "[*1 user-refresh-value]")))
+             (expect (= :fresh (var-get (ns-resolve (symbol ns-name) 'observed)))))
+           (finally (nc/close-all!) (server/stop-server srv))))))
 
 ;; A code string is formatted in memory: the caller gets the formatted TEXT
 ;; back, because nothing was written for it to read.

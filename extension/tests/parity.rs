@@ -129,6 +129,7 @@ fn the_verb_of_every_tool_is_the_one_the_library_answers() {
     assert!(verbs.contains(&("repl_start".into(), "repl", "start")));
     assert!(verbs.contains(&("repl_status".into(), "repl", "status")));
     assert!(verbs.contains(&("repl_eval".into(), "repl-eval", "")));
+    assert!(verbs.contains(&("repl_refresh".into(), "repl", "refresh")));
 }
 
 #[test]

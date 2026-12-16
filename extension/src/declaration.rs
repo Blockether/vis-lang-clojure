@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value};
 use vis_extension::{Error, Result};
 
-/// The eight tools, as `vis-extension.json` declares them.
+/// The tools, as `vis-extension.json` declares them.
 pub static ROWS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("the tool rows are valid JSON")
 });
@@ -142,14 +142,11 @@ mod tests {
                 "repl_status",
                 "repl_stop",
                 "repl_connect",
-                "repl_eval"
+                "repl_eval",
+                "affected",
+                "repl_refresh"
             ]
         );
-        assert!(ROWS.iter().all(|row| {
-            !row["parameters"]
-                .as_array()
-                .expect("parameter rows")
-                .is_empty()
-        }));
+        assert!(ROWS.iter().all(|row| row["parameters"].is_array()));
     }
 }

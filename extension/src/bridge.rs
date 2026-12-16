@@ -130,7 +130,7 @@ fn in_flight(previous: &Value, verb: &str, op: &str, root: &str) -> Option<Value
     if verb == "repl" && op == "start" && !matches!(status, Some("up" | "starting")) {
         return Some(json!({"result": "status", "status": "starting", "cwd": root}));
     }
-    if verb == "repl-eval" && status == Some("up") {
+    if (verb == "repl-eval" || (verb == "repl" && op == "refresh")) && status == Some("up") {
         let mut busy = previous.clone();
         busy["result"] = json!("status");
         busy["status"] = json!("busy");
@@ -229,6 +229,7 @@ async fn call_inner(
     let answer = request(cx, &mut process, root, verb, arg, op, timeout).await;
     if let Some(activity) = activity.as_mut()
         && verb == "repl"
+        && op != "refresh"
         && let Ok(answer) = &answer
     {
         activity.previous = Some(answer.clone());

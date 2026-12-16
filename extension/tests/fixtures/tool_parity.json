@@ -429,5 +429,18 @@
       "repl-eval": "no REPL running in ~/project"
     },
     "error": "no REPL running in ~/project"
+  },
+  {
+    "tool": "repl_refresh",
+    "options": {
+      "namespaces": [
+        "app.core"
+      ]
+    },
+    "request": {
+      "namespaces": [
+        "app.core"
+      ]
+    }
   }
 ]

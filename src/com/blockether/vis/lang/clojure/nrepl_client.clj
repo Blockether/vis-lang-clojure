@@ -741,6 +741,25 @@
   [session]
   (try (collect-op session "close" (+ (host/now-ms) 2000)) (catch Throwable _ nil)))
 
+(defn eval-isolated!
+  "Eval in a fresh session on the same JVM. Never touch the user's session or history."
+  [{:keys [host port code timeout-ms] :or {host "localhost" timeout-ms 30000}}]
+  (let [deadline (+ (host/now-ms) (long timeout-ms))]
+    (with-open [^java.io.Closeable conn (open! host port (require-budget! deadline))]
+      (let [client (deadline-client conn deadline)
+            sid (nrepl/new-session client)
+            control
+            (fn []
+              (nrepl/client-session (deadline-client conn (+ (host/now-ms) 1000)) :session sid))]
+
+        (try (let [session (nrepl/client-session client :session sid)
+                   result (combine (session {:op "eval" :code code}) deadline)]
+
+               (when (get result "timed_out") (interrupt! (control)))
+               result)
+             (catch Throwable t (interrupt! (control)) (throw t))
+             (finally (close-session! (control))))))))
+
 (def ^:private synthetic-eval-frame-re #"^[^\s]+/eval\d+(?:[/$][^\s]+)?(?:\s|$)")
 
 (defn- visible-trace

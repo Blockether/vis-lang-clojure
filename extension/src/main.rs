@@ -1,6 +1,6 @@
 //! The native Clojure extension worker.
 //!
-//! Eight tools under the `clj` namespace, one static prompt, and a JVM per
+//! Tools under the `clj` namespace, one static prompt, and a JVM per
 //! project. The host admits the worker, the jail and the permissions; this
 //! binary only reads arguments and speaks the Clojure library's JSON lines.
 

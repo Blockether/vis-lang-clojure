@@ -1,4 +1,4 @@
-//! The eight Clojure tools this extension exports.
+//! The Clojure tools this extension exports.
 //!
 //! Every tool reads plain arguments, asks [`request`] what the Clojure library
 //! should hear, and answers a contract result. The library does the work one
@@ -40,6 +40,8 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
         "format" => format(cx, &args).await,
         "check" => check(cx, &args).await,
         "run_tests" => run_tests(cx, &args).await,
+        "affected" => encode(vis_lang::affected(cx).await?),
+        "repl_refresh" => repl_refresh(cx, &args).await,
         "repl_start" => repl_start(cx, &args).await,
         "repl_status" | "repl_stop" | "repl_connect" => repl_op(cx, id, &args).await,
         "repl_eval" => repl_eval(cx, &args).await,
@@ -78,6 +80,11 @@ async fn check(cx: &CallContext, args: &Value) -> Result<Value> {
 /// Run the project's own tests, with coverage when asked for.
 async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
     let (root, ask) = rooted_ask(cx, "run_tests", args).await?;
+    let snapshot = if request::flag(args, "affected") {
+        Some(vis_lang::affected(cx).await?)
+    } else {
+        None
+    };
     let started = Instant::now();
     let answer = send(
         cx,
@@ -87,9 +94,61 @@ async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
     )
     .await?;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let mapped = map::test_result(&answer, elapsed_ms, &root.to_string_lossy())
+    let mut mapped = map::test_result(&answer, elapsed_ms, &root.to_string_lossy())
         .map_err(|said| Error::fault("clojure-error", said, None))?;
+    if let Some(before) = snapshot {
+        let reason = if before.complete {
+            "namespace dependencies (including test helpers) may be loaded dynamically"
+        } else {
+            "the change list was incomplete"
+        };
+        let stable = vis_lang::affected(cx).await.is_ok_and(|after| {
+            before.complete
+                && after.complete
+                && before.revision == after.revision
+                && before.paths == after.paths
+        });
+        let warning = if stable {
+            ""
+        } else {
+            " The revision could not be verified after the run; rerun before relying on this result."
+        };
+        mapped.output = format!(
+            "Ran the full selected suite: {reason}.{warning}\n{}",
+            mapped.output
+        );
+    }
     encode(mapped)
+}
+
+/// Refresh the existing nREPL, never booting or replacing its server.
+async fn repl_refresh(cx: &CallContext, args: &Value) -> Result<Value> {
+    let root = eval_root(cx, request::text(args, "cwd").unwrap_or_default()).await?;
+    if !has_repl(cx, &root).await {
+        return Err(Error::fault(
+            "clojure-repl",
+            "No live nREPL to refresh.",
+            None,
+        ));
+    }
+    let namespaces = request::list(args, "namespaces");
+    let mut ask = request::ask("repl_refresh", args, &Plan::default())?;
+    if namespaces.is_empty() {
+        let changes = vis_lang::affected(cx).await?;
+        let base = cx.session_root().await?.ok_or_else(|| {
+            Error::fault(
+                "clojure-root",
+                "The session has no root for changed paths.",
+                None,
+            )
+        })?;
+        ask.arg["changes"] = json!({
+            "revision": changes.revision,
+            "complete": changes.complete,
+            "paths": changes.paths.into_iter().map(|path| base.join(path)).collect::<Vec<_>>(),
+        });
+    }
+    send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await
 }
 
 /// Start a project nREPL, or keep the live one.

@@ -2559,7 +2559,7 @@
          ;; also when it has none: any other REPL runs another env, so the clean JVM
          ;; runs. A REPL attached from outside has no fingerprint and counts as none.
          port
-         (when-not (or cljs? (:coverage norm))
+         (when-not (or cljs? (:coverage norm) (true? (get arg "fresh")))
            (let [repl (repl-manager/live-repl-for-dir session-id eff-root)]
              (when (= (host/env-fingerprint (host/call-env-values (:env norm)))
                       (or (:env-fingerprint repl) {}))

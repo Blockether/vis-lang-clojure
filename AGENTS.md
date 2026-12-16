@@ -4,15 +4,14 @@ Clojure tools for Vis: the Clojars library in `src/`, and one Rust extension wor
 
 ## Invariants
 
-- `extension/src/tools.json` declares the eight tools; `extension/vis-extension.json` is generated from
+- `extension/src/tools.json` declares the tools; `extension/vis-extension.json` is generated from
   `extension/src/package.json` by `cargo run --bin vis-lang-clojure -- manifest`. Never edit the
   generated file by hand.
 - Keep result maps on the shared language contract; do not add a local shape.
 - `src/com/blockether/vis/lang/clojure/cli.clj` speaks JSON lines:
   `{"id","verb","root","session","op","arg"}` in, `{"id","ok","result"|"error"}` out. Test it in
   `test/` and through `extension/tests/parity.rs`.
-- `extension/src/request.rs` is what each tool asks the library. The fixtures in
-  `test/fixtures/tool_parity.json` and `extension/tests/fixtures/tool_parity.json` hold the same cases.
+- `extension/src/request.rs` is what each tool asks the library. `extension/tests/fixtures/tool_parity.json` holds the request cases.
 - A REPL lives in the JVM of its own project. Every process starts through the SDK shell service, so
   the jail, the log and the exit belong to the gateway.
 - A project keeps one JVM per lane, as `cli.clj` names them: the `repl` lane (evaluation, REPLs,

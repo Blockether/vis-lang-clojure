@@ -11,6 +11,7 @@
             [com.blockether.vis.lang.clojure.format :as fmt]
             [com.blockether.vis.lang.clojure.host :as host]
             [com.blockether.vis.lang.clojure.lint :as lint]
+            [com.blockether.vis.lang.clojure.nrepl-client :as nrepl-client]
             [com.blockether.vis.lang.clojure.reflection :as reflection]
             [com.blockether.vis.lang.clojure.repl-manager :as repl-manager])
   (:import
@@ -61,6 +62,104 @@
   (cond (nil? a) nil
         (sequential? a) (mapv name a)
         :else [(name a)]))
+
+(defn- refresh-source
+  "Resolve an existing project file to [namespace canonical path] without evaluating it."
+  [root path]
+  (let [file (.getCanonicalFile (io/file path))]
+    (when-not (and (.startsWith (.toPath file) (.toPath (.getCanonicalFile (io/file root))))
+                   (.isFile file)
+                   (re-find #"\.cljc?$" (.getName file)))
+      (throw (ex-info (str "Cannot refresh safely from changed path " path) {:path path})))
+    (with-open [r (java.io.PushbackReader. (io/reader file))]
+      (let [form (binding [*read-eval* false
+                           *data-readers* {}
+                           *default-data-reader-fn* nil]
+
+                   (read {:eof nil :read-cond :allow :features #{:clj}} r))]
+        (when-not (and (seq? form) (= 'ns (first form)) (symbol? (second form)))
+          (throw (ex-info (str "No leading namespace declaration in " path) {:path path})))
+        [(str (second form)) (.getPath file)]))))
+
+(def ^:private reload-form
+  ;; Runs on the target JVM. Preflight every path before modifying any namespace.
+  '(fn
+    [root sources]
+    (require 'clojure.java.io 'clojure.string)
+    (let
+     [loaded (filterv #(contains? (loaded-libs) (symbol (first %))) sources) root-path
+      (.toPath (.getCanonicalFile (clojure.java.io/file root)))]
+     (doseq
+      [[n path] loaded]
+      (let
+       [stem (-> n (clojure.string/replace "-" "_") (clojure.string/replace "." "/")) url
+        (some clojure.java.io/resource [(str stem ".clj") (str stem ".cljc")]) file
+        (when
+         (and url (= "file" (.getProtocol url)))
+         (.getCanonicalFile (clojure.java.io/file url)))]
+       (when-not
+        (and file (.startsWith (.toPath file) root-path) (or (not path) (= path (.getPath file))))
+        (throw
+         (ex-info (str "The live classpath does not resolve " n " to its project source") {})))))
+     (doseq [[n] loaded] (require (symbol n) :reload))
+     (pr-str
+      {:not_loaded (mapv first (remove (set loaded) sources)) :reloaded (mapv first loaded)}))))
+
+(defn- refresh!
+  "Reload JVM source without unloading namespaces or replacing the nREPL."
+  [sid dir opts]
+  (let [changes
+        (get opts "changes")
+
+        namespaces
+        (seq (get opts "namespaces"))
+
+        repl
+        (repl-manager/live-repl-for-dir sid dir)]
+
+    (when-not (and repl (not (:external? repl)))
+      (throw
+        (ex-info
+          "Refresh needs this session's managed JVM nREPL. External and ClojureScript REPLs are not changed."
+          {})))
+    (when (and (not namespaces) (not (true? (get changes "complete"))))
+      (throw
+        (ex-info
+          "The change list is incomplete. Pass namespaces explicitly; the nREPL was left untouched."
+          {})))
+    (let
+      [sources
+       (if namespaces
+         (mapv #(vector % nil) (distinct namespaces))
+         (try
+           (mapv #(refresh-source dir %) (get changes "paths"))
+           (catch Exception e
+             (throw
+               (ex-info
+                 (.getMessage e)
+                 {:hint
+                  (str
+                    "Pass namespaces explicitly for source-only reloads. "
+                    "Classpath changes require a restart, which loses bindings; refresh never restarts.")}
+                 e)))))
+
+       answer
+       (if (seq sources)
+         (let [r (nrepl-client/eval-isolated! (assoc repl
+                                                :code (pr-str (list reload-form dir sources))))]
+           (if (and (not (get r "timed_out")) (not (get r "ex")) (get r "value"))
+             (edn/read-string (edn/read-string (get r "value")))
+             (throw (ex-info (str "Refresh failed; some namespaces may already have reloaded. "
+                                  (get r "err"))
+                             {}))))
+         {:reloaded [] :not_loaded []})]
+
+      (assoc answer
+        :revision (get changes "revision")
+        :warning
+        (str
+          "The nREPL and session bindings were kept. Reloaded source can redefine Vars; "
+          "existing values and code compiled against old macros, functions or types can stay stale.")))))
 
 (defn repl-start-fn
   "Manage THIS session's workspace nREPL(s). The `clj` extension tools
@@ -117,6 +216,9 @@
          (get opts "env")]
 
      (case op
+       "refresh"
+       (host/success {:result (refresh! sid dir opts)})
+
        "status"
        (host/success {:result (repl-manager/status sid dir)})
 

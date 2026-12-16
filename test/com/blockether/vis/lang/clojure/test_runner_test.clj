@@ -2598,6 +2598,22 @@
 
 (defdescribe
   managed-spawn-boundary-test
+  (it "uses the configured runner, not stale nREPL dependencies, in affected mode"
+      (with-project {"deps.edn" "{:paths [\"src\"]}\n"
+                     "test/repro/core_test.clj" "(ns repro.core-test)\n"}
+                    (fn [root]
+                      (let [seen (atom nil)]
+                        (with-redefs [repl-manager/live-repl-for-dir
+                                      (fn [& _]
+                                        (throw (ex-info "Must not consult the live REPL" {})))
+                                      com.blockether.vis.lang.clojure.test-runner/run-via-cli
+                                      (fn [_ norm]
+                                        (reset! seen norm)
+                                        {"mode" "cli" "is_pass" true})]
+
+                          (tr/clj-test-fn {:workspace/root root :session-id "fresh"} {"fresh" true})
+                          (expect (some? @seen))
+                          (expect (false? (:focused? @seen))))))))
   ;; #264: the REPL lookup and the clean-JVM fallback are ONE run. Only the lookup is
   ;; per-session — a run that finds no REPL for THIS session still runs, in a fresh JVM.
   (it "looks a REPL up for THIS session, and still runs the suite when there is none"

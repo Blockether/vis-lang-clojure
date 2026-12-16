@@ -9,7 +9,7 @@ jail, through the SDK shell service.
 | Path | Purpose |
 | --- | --- |
 | `src/package.json` | Package metadata: permissions, executables, the native implementation. |
-| `src/tools.json` | The eight tool rows, as `vis-extension.json` declares them. |
+| `src/tools.json` | The tool rows, as `vis-extension.json` declares them. |
 | `src/prompt.txt` | The text shown beside the tools. |
 | `src/main.rs` | The worker: three hosts bind it, `Extension` answers. |
 | `src/tools.rs` | One function per tool: root, request, contract result. |
@@ -34,6 +34,17 @@ The worker needs `java` and `clojure` on `PATH`. The first tool call that needs 
 `com.blockether:vis-lang-clojure` and `com.blockether:parinferish` from Clojars
 into `~/.m2/repository` and caches the classpath for later sessions. Automatic warm-up and reader
 hooks only use cached dependencies; they do not resolve missing dependencies.
+
+## Refresh and affected tests
+
+`clj.affected()` reports the gateway's dirty paths and revision. `clj.run_tests(affected=True)`
+uses a fresh runner and keeps the full selected suite: changed paths alone cannot prove which tests
+are independent of runtime dependencies or shared helpers.
+
+`clj.repl_refresh()` reloads changed JVM namespaces in the managed nREPL, keeping the process and
+user eval history. Use `namespaces` to give an explicit order or when the snapshot cannot be mapped
+safely. Reloaded source can redefine Vars; existing instances and compiled code can remain stale.
+Classpath changes need an explicit stop and start, which loses bindings. The tool never restarts.
 
 ## Live check
 

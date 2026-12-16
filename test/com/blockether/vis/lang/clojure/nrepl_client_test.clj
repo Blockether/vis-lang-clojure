@@ -28,6 +28,19 @@
     (try (f port) (finally (nc/close-all!) (server/stop-server srv)))))
 
 (defdescribe
+  isolated-eval-test
+  (it "can change JVM Vars without changing the user session's eval history"
+      (with-server
+        (fn [port]
+          (let [eval! #(get (nc/eval! {:port port :code %}) "value")]
+            (expect (= "42" (eval! "(def keep-refresh-value 42) keep-refresh-value")))
+            (expect (= "7"
+                       (get (nc/eval-isolated!
+                              {:port port :code "(do (def added-by-refresh 7) added-by-refresh)"})
+                            "value")))
+            (expect (= "[42 42 7]" (eval! "[*1 keep-refresh-value added-by-refresh]"))))))))
+
+(defdescribe
   eval-deadline-test
   ;; #207: output near the deadline must not renew the full test-run budget.
   (it "bounds a live eval by the whole budget, not each response"
