@@ -225,7 +225,7 @@
             "presenter": "generic",
             "show_start": false
           },
-          "doc": "Reload changed namespaces in this session’s managed JVM nREPL without restarting it or losing the eval history. With no namespaces, inspect the worktree against HEAD. For an incomplete snapshot, deleted or moved files, or classpath changes, review the changes before reloading specific namespaces. This never restarts; ask for consent before stopping a REPL, since restarting loses bindings. External nREPLs and shadow-cljs are not changed.",
+          "doc": "Reload changed namespaces in this session’s managed JVM nREPL without restarting it or losing the eval history. With no namespaces, reload in dependency order since start or the last automatic refresh, including commits and restores. For an incomplete snapshot, deleted or moved files, or classpath changes, review the changes before reloading specific namespaces. This never restarts; ask for consent before stopping a REPL, since restarting loses bindings. External nREPLs and shadow-cljs are not changed.",
           "id": "repl_refresh",
           "parameters": [
             {
@@ -500,7 +500,7 @@
             },
             {
               "default": false,
-              "doc": "Use the workspace change snapshot. Falls back to the full selected suite in a clean JVM when dependencies cannot be proved.",
+              "doc": "Run in a fresh JVM. Narrow a bare suite only when all changes are JVM tests marked ^:vis/isolated. Otherwise run the full selected suite.",
               "name": "affected",
               "required": false,
               "type": "boolean"

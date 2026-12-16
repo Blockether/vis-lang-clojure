@@ -38,11 +38,15 @@ hooks only use cached dependencies; they do not resolve missing dependencies.
 ## Refresh and affected tests
 
 `clj.affected()` reports the gateway's dirty paths and revision. `clj.run_tests(affected=True)`
-uses a fresh runner and keeps the full selected suite: changed paths alone cannot prove which tests
-are independent of runtime dependencies or shared helpers.
+uses a fresh runner. It narrows a bare JVM run only if every change is an indexed `*_test.clj`
+with `(ns ^:vis/isolated example.core-test ...)`. Mark a namespace only if changing it cannot affect
+other tests, even through dynamic loading or shared state. Otherwise the full selected suite runs.
+A changed or unverifiable revision prevents a passing verdict.
 
 `clj.repl_refresh()` reloads changed JVM namespaces in the managed nREPL, keeping the process and
-user eval history. Use `namespaces` to give an explicit order or when the snapshot cannot be mapped
+user eval history. Automatic refresh follows `:require` and `:use` among changed files since start
+or the last successful automatic refresh. It ignores document edits and unmaps removed source Vars.
+Use `namespaces` to give an explicit order or when the snapshot cannot be mapped
 safely. Reloaded source can redefine Vars; existing instances and compiled code can remain stale.
 Classpath changes need an explicit stop and start, which loses bindings. The tool never restarts.
 

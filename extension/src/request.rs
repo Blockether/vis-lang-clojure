@@ -124,6 +124,11 @@ fn check(args: &Value) -> Ask {
     Ask::new("lint", arg)
 }
 
+/// Send a complete change set to the runner. Only Clojure selects namespaces.
+pub fn changed_tests(ask: &mut Ask, base: &std::path::Path, paths: &[String]) {
+    ask.arg["changes"] = json!(paths.iter().map(|p| base.join(p)).collect::<Vec<_>>());
+}
+
 /// The project's tests, keeping a margin of its own limit to answer in.
 fn run_tests(args: &Value) -> Ask {
     let paths = list(args, "paths");

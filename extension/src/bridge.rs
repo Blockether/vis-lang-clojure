@@ -58,6 +58,8 @@ struct Process {
     handle: Option<ShellHandle>,
     /// The name the library gives this session's REPLs.
     session: String,
+    /// Only automatic refreshes advance this managed REPL cursor.
+    revision: Option<String>,
     /// The launcher the boot assets wrote. The project's own commands run it,
     /// so a kept JVM that lost it can start neither a REPL nor its tests.
     launcher: PathBuf,
@@ -226,7 +228,23 @@ async fn call_inner(
         None => start(cx, root).await?,
     };
     // One attempt: a failure carries its cause and is never repeated.
-    let answer = request(cx, &mut process, root, verb, arg, op, timeout).await;
+    let answer = if verb == "repl" && op == "refresh" && arg["namespaces"] == json!([]) {
+        refresh(cx, &mut process, root, arg, timeout).await
+    } else {
+        let baseline = if verb == "repl" && op == "start" {
+            vis_lang::affected(cx).await.ok().filter(|s| s.complete)
+        } else {
+            None
+        };
+        let result = request(cx, &mut process, root, verb, arg, op, timeout).await;
+        if op == "start"
+            && let Ok(answer) = &result
+            && matches!(answer["result"].as_str(), Some("started" | "starting"))
+        {
+            process.revision = baseline.map(|s| s.revision);
+        }
+        result
+    };
     if let Some(activity) = activity.as_mut()
         && verb == "repl"
         && op != "refresh"
@@ -281,7 +299,56 @@ async fn spawn(cx: &CallContext, boot: &Path, launch: &jvm::Launch) -> Result<Pr
         handle: Some(task.detach()),
         session,
         launcher: jvm::launcher(boot),
+        revision: None,
     })
+}
+
+/// Hold the main lane from cursor lookup through acknowledgement. A failed or
+/// explicit reload cannot acknowledge other files from the same revision.
+async fn refresh(
+    cx: &CallContext,
+    process: &mut Process,
+    root: &Path,
+    mut arg: Value,
+    timeout: Duration,
+) -> Result<Value> {
+    let revision = process.revision.as_deref().ok_or_else(|| {
+        Error::fault(
+            "clojure-repl",
+            "No complete start revision. Pass namespaces explicitly.",
+            None,
+        )
+    })?;
+    let changes = vis_lang::affected_since(cx, revision).await?;
+    let base = cx.session_root().await?.ok_or_else(|| {
+        Error::fault(
+            "clojure-root",
+            "The session has no root for changed paths.",
+            None,
+        )
+    })?;
+    arg["changes"] = json!({
+        "revision": changes.revision,
+        "complete": changes.complete,
+        "paths": changes.paths.iter().map(|path| base.join(path)).collect::<Vec<_>>(),
+    });
+    let answer = request(cx, process, root, "repl", arg, "refresh", timeout).await?;
+    let after = vis_lang::affected_since(cx, &changes.revision).await?;
+    if !crate::tools::verified(
+        changes.complete,
+        &changes.revision,
+        after.complete,
+        &after.revision,
+    ) || !after.paths.is_empty()
+    {
+        return Err(Error::fault(
+            "clojure-repl",
+            "Inputs changed during refresh or could not be verified. Refresh again before evaluating.",
+            None,
+        ));
+    }
+    process.revision = Some(changes.revision);
+    Ok(answer)
 }
 
 /// Send one request and wait for its answer.

@@ -555,8 +555,8 @@
 
     (assoc parsed "output" (str/join "\n\n" (remove nil? [cap digest])))))
 
-(defn- ns-of-file
-  "The ns symbol a Clojure (test) file declares, as a string, or nil when it
+(defn- declared-ns
+  "The ns symbol a Clojure (test) file declares, with metadata, or nil when it
    declares none.
 
    READS the form; never scans for it. `(ns ^{:clj-kondo/config …} foo.bar-test)`
@@ -578,10 +578,15 @@
                (when (< read-so-far 16)
                  (let [form (read opts r)]
                    (cond (= ::eof form) nil
-                         (and (seq? form) (= 'ns (first form)) (symbol? (second form)))
-                         (str (second form))
+                         (and (seq? form) (= 'ns (first form)) (symbol? (second form))) (second
+                                                                                          form)
                          :else (recur (inc read-so-far)))))))))
        (catch Throwable _ nil)))
+
+(defn- ns-of-file
+  [f]
+  (some-> (declared-ns f)
+          str))
 
 (defn- source-ns->test-ns
   "Map a source namespace to its conventional test namespace: foo.bar ->
@@ -2381,6 +2386,27 @@
               (fn [n]
                 (if (str/blank? (str n)) note (str note " " n)))))))
 
+(defn- isolated-tests
+  "A project must explicitly promise that changing this file cannot affect any
+   other test, even via runtime loading or shared state. Match only files in
+   the runner's own index, never read an arbitrary change path."
+  [changes index]
+  (when (seq changes)
+    (let [paths
+          (set changes)
+
+          names
+          (for [[n ^java.io.File file]
+                index
+
+                :when (and (paths (.getCanonicalPath file))
+                           (str/ends-with? (.getName file) "_test.clj")
+                           (true? (:vis/isolated (meta (declared-ns file)))))]
+
+            n)]
+
+      (when (= (count paths) (count names)) (vec (sort names))))))
+
 (defn clj-test-fn
   "Run tests selected by paths, namespaces or vars. Source paths map to their
    nearest *-test namespace; JS/shared files also recognize the configured
@@ -2524,14 +2550,24 @@
              (seq cljs-nses)
              (and shadow-root (shadow-config (.getPath ^java.io.File shadow-root))))
 
+         isolated
+         (when (and (true? (get arg "fresh"))
+                    (not cljs?)
+                    (not (:coverage norm))
+                    (not-any? seq
+                              [paths ns-selectors (:include norm) (:exclude norm) (:aliases norm)]))
+           (isolated-tests (get arg "changes") (:ns-files selection)))
+
          {:keys [nses] :as norm}
          (assoc norm
            :vars (:vars resolved)
-           :nses (:nses selection)
-           :namespace-focus? (boolean (or (some :path paths) (some :ns ns-selectors)))
-           :focused?
-           (boolean
-             (or (seq paths) (seq ns-selectors) (seq (:include norm)) (seq (:exclude norm)))))
+           :nses (or isolated (:nses selection))
+           :namespace-focus? (boolean (or isolated (some :path paths) (some :ns ns-selectors)))
+           :focused? (boolean (or isolated
+                                  (seq paths)
+                                  (seq ns-selectors)
+                                  (seq (:include norm))
+                                  (seq (:exclude norm)))))
 
          sel
          (select-keys norm [:vars :include :exclude])
@@ -2619,5 +2655,7 @@
                        (run-via-cli eff-root norm)
                        result)]
 
-         (host/success {:result (assoc (note-unapplied-aliases (:aliases norm) result')
-                                  "language" "clojure")}))))))
+         (host/success {:result (cond-> (assoc (note-unapplied-aliases (:aliases norm) result')
+                                          "language" "clojure")
+                                  isolated
+                                  (assoc "isolated" isolated))}))))))

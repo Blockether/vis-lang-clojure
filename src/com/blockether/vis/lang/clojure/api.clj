@@ -79,7 +79,47 @@
                    (read {:eof nil :read-cond :allow :features #{:clj}} r))]
         (when-not (and (seq? form) (= 'ns (first form)) (symbol? (second form)))
           (throw (ex-info (str "No leading namespace declaration in " path) {:path path})))
-        [(str (second form)) (.getPath file)]))))
+        {:name (str (second form)) :path (.getPath file) :clauses (drop 2 form)}))))
+
+(defn- lib-names
+  "Read ordinary and prefix libspecs in :require and :use."
+  [spec]
+  (cond (symbol? spec) [(str spec)]
+        (sequential? spec) (if (or (nil? (second spec)) (keyword? (second spec)))
+                             [(str (first spec))]
+                             (map #(str (first spec) "." %) (mapcat lib-names (rest spec))))))
+
+(defn- dependencies
+  [{:keys [clauses]}]
+  (into
+    #{}
+    (comp (filter #(and (seq? %) (#{:require :use} (first %)))) (mapcat rest) (mapcat lib-names))
+    clauses))
+
+(defn- ordered-sources
+  [dir paths]
+  (let [sources
+        (mapv #(refresh-source dir %)
+              (remove #(re-find #"(?i)\.(md|rst|adoc)$" %) (distinct paths)))
+
+        pending
+        (into {} (map (juxt :name dependencies)) sources)]
+
+    (when-not (= (count pending) (count sources))
+      (throw (ex-info "Several changed files declare the same namespace" {})))
+    (loop [left
+           pending
+
+           result
+           []]
+
+      (if (empty? left)
+        result
+        (if-let [{:keys [name path]} (first (filter #(and (contains? left (:name %))
+                                                          (not-any? left (left (:name %))))
+                                                    sources))]
+          (recur (dissoc left name) (conj result [name path]))
+          (throw (ex-info "Cyclic namespace dependencies" {:names (keys left)})))))))
 
 (def ^:private reload-form
   ;; Runs on the target JVM. Preflight every path before modifying any namespace.
@@ -101,7 +141,20 @@
         (and file (.startsWith (.toPath file) root-path) (or (not path) (= path (.getPath file))))
         (throw
          (ex-info (str "The live classpath does not resolve " n " to its project source") {})))))
-     (doseq [[n] loaded] (require (symbol n) :reload))
+     ;; A def replaces its Var metadata even if the value stays the same.
+     ;; Limit cleanup to this source, never user definitions from the REPL.
+     (doseq
+      [[n] loaded]
+      (let
+       [lib (symbol n) stem (-> n (clojure.string/replace "-" "_") (clojure.string/replace "." "/"))
+        files #{(str stem ".clj") (str stem ".cljc")} before
+        (into
+         {}
+         (for [[sym v] (ns-interns lib) :when (files (:file (meta v)))] [sym [v (meta v)]]))]
+       (require lib :reload)
+       (doseq
+        [[sym [v m]] before :when (and (identical? v (ns-resolve lib sym)) (identical? m (meta v)))]
+        (ns-unmap lib sym))))
      (pr-str
       {:not_loaded (mapv first (remove (set loaded) sources)) :reloaded (mapv first loaded)}))))
 
@@ -132,7 +185,7 @@
        (if namespaces
          (mapv #(vector % nil) (distinct namespaces))
          (try
-           (mapv #(refresh-source dir %) (get changes "paths"))
+           (ordered-sources dir (get changes "paths"))
            (catch Exception e
              (throw
                (ex-info

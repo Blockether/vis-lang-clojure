@@ -2598,6 +2598,30 @@
 
 (defdescribe
   managed-spawn-boundary-test
+  (it "narrows only a complete list of isolated JVM tests"
+      (with-project
+        {"deps.edn" "{:aliases {:test {:extra-paths [\"test\"]}}}"
+         "test/example/a_test.clj" "(ns ^:vis/isolated example.a-test)"
+         "test/example/b_test.clj" "(ns example.b-test)"}
+        (fn [root]
+          (let [seen
+                (atom nil)
+
+                run!
+                (fn [paths]
+                  (tr/clj-test-fn {:workspace/root root :session-id "isolated"}
+                                  {"fresh" true "changes" (mapv #(str (io/file root %)) paths)})
+                  @seen)]
+
+            (with-redefs [com.blockether.vis.lang.clojure.test-runner/run-via-cli
+                          (fn [_ norm]
+                            (reset! seen norm)
+                            {"mode" "cli" "is_pass" true})]
+              (expect (= ["example.a-test"] (:nses (run! ["test/example/a_test.clj"]))))
+              (expect (:focused? @seen))
+              (expect (not (:focused? (run! ["test/example/b_test.clj"]))))
+              (expect (not (:focused? (run! ["test/example/a_test.clj" "deleted.clj"]))))
+              (expect (not (:focused? (run! [])))))))))
   (it "uses the configured runner, not stale nREPL dependencies, in affected mode"
       (with-project {"deps.edn" "{:paths [\"src\"]}\n"
                      "test/repro/core_test.clj" "(ns repro.core-test)\n"}

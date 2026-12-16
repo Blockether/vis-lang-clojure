@@ -355,3 +355,18 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
     assert!(error.chars().count() <= 1000);
     assert!(error.contains("Missing runner"));
 }
+
+#[test]
+fn changed_tests_keep_all_paths_for_the_jvm_to_decide() {
+    let mut ask = request::ask("run_tests", &json!({"affected": true}), &Plan::default()).unwrap();
+    request::changed_tests(
+        &mut ask,
+        std::path::Path::new("/repo"),
+        &["test/a_test.clj".into(), "removed.clj".into()],
+    );
+    assert_eq!(ask.arg["fresh"], true);
+    assert_eq!(
+        ask.arg["changes"],
+        json!(["/repo/test/a_test.clj", "/repo/removed.clj"])
+    );
+}

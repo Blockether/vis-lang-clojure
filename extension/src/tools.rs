@@ -79,12 +79,15 @@ async fn check(cx: &CallContext, args: &Value) -> Result<Value> {
 
 /// Run the project's own tests, with coverage when asked for.
 async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
-    let (root, ask) = rooted_ask(cx, "run_tests", args).await?;
-    let snapshot = if request::flag(args, "affected") {
-        Some(vis_lang::affected(cx).await?)
-    } else {
-        None
-    };
+    let (root, mut ask) = rooted_ask(cx, "run_tests", args).await?;
+    let affected = request::flag(args, "affected");
+    let before = vis_lang::affected(cx).await?;
+    if affected
+        && before.complete
+        && let Some(base) = cx.session_root().await?
+    {
+        request::changed_tests(&mut ask, &base, &before.paths);
+    }
     let started = Instant::now();
     let answer = send(
         cx,
@@ -96,29 +99,49 @@ async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut mapped = map::test_result(&answer, elapsed_ms, &root.to_string_lossy())
         .map_err(|said| Error::fault("clojure-error", said, None))?;
-    if let Some(before) = snapshot {
+    let scope = if let Some(names) = answer["isolated"].as_array() {
+        Some(format!(
+            "Selected isolated test namespaces: {}.",
+            json!(names)
+        ))
+    } else if affected {
         let reason = if before.complete {
             "namespace dependencies (including test helpers) may be loaded dynamically"
         } else {
             "the change list was incomplete"
         };
-        let stable = vis_lang::affected(cx).await.is_ok_and(|after| {
-            before.complete
-                && after.complete
-                && before.revision == after.revision
-                && before.paths == after.paths
+        Some(format!("Ran the full selected suite: {reason}."))
+    } else {
+        None
+    };
+    let stable = vis_lang::affected_since(cx, &before.revision)
+        .await
+        .is_ok_and(|after| {
+            verified(
+                before.complete,
+                &before.revision,
+                after.complete,
+                &after.revision,
+            ) && after.paths.is_empty()
         });
-        let warning = if stable {
-            ""
-        } else {
-            " The revision could not be verified after the run; rerun before relying on this result."
-        };
+    if !stable {
+        mapped.is_passed = false;
         mapped.output = format!(
-            "Ran the full selected suite: {reason}.{warning}\n{}",
+            "Test inputs changed or could not be verified. Rerun on a stable checkout.\n{}",
             mapped.output
         );
     }
-    encode(mapped)
+    // The shared serializer omits runner logs for clean runs. Scope is not a log.
+    let mut report = encode(mapped)?;
+    if let Some(scope) = scope {
+        let log = report["output"].as_str().unwrap_or_default();
+        report["output"] = json!(format!("{scope}\n{log}").trim_end());
+    }
+    Ok(report)
+}
+
+pub(crate) fn verified(complete: bool, revision: &str, still_complete: bool, after: &str) -> bool {
+    complete && still_complete && !revision.is_empty() && revision == after
 }
 
 /// Refresh the existing nREPL, never booting or replacing its server.
@@ -131,23 +154,7 @@ async fn repl_refresh(cx: &CallContext, args: &Value) -> Result<Value> {
             None,
         ));
     }
-    let namespaces = request::list(args, "namespaces");
-    let mut ask = request::ask("repl_refresh", args, &Plan::default())?;
-    if namespaces.is_empty() {
-        let changes = vis_lang::affected(cx).await?;
-        let base = cx.session_root().await?.ok_or_else(|| {
-            Error::fault(
-                "clojure-root",
-                "The session has no root for changed paths.",
-                None,
-            )
-        })?;
-        ask.arg["changes"] = json!({
-            "revision": changes.revision,
-            "complete": changes.complete,
-            "paths": changes.paths.into_iter().map(|path| base.join(path)).collect::<Vec<_>>(),
-        });
-    }
+    let ask = request::ask("repl_refresh", args, &Plan::default())?;
     send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await
 }
 
@@ -182,8 +189,35 @@ async fn repl_op(cx: &CallContext, id: &str, args: &Value) -> Result<Value> {
 /// The request of a project-wide tool, and the project it belongs to.
 async fn rooted_ask(cx: &CallContext, id: &str, args: &Value) -> Result<(PathBuf, Ask)> {
     let paths = request::list(args, "paths");
-    let root = root_of(cx, request::text(args, "cwd").unwrap_or_default(), &paths).await?;
-    Ok((root, request::ask(id, args, &Plan::default())?))
+    let cwd = request::text(args, "cwd").unwrap_or_default();
+    let root = root_of(cx, cwd, &paths).await?;
+    let mut ask = request::ask(id, args, &Plan::default())?;
+    if id == "run_tests" && cwd.is_empty() && !paths.is_empty() {
+        rebase_paths(&mut ask, &workspace(cx).await?, &root);
+    }
+    Ok((root, ask))
+}
+
+/// The runner resolves paths under the inferred project, not the original workspace.
+fn rebase_paths(ask: &mut Ask, workspace: &Path, root: &Path) {
+    if workspace == root {
+        return;
+    }
+    let Some(paths) = ask.arg["paths"].as_array_mut() else {
+        return;
+    };
+    for path in paths {
+        if let Some(text) = path.as_str()
+            && !Path::new(text).is_absolute()
+            && let Ok(relative) = workspace.join(text).strip_prefix(root)
+        {
+            *path = json!(if relative.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                relative
+            });
+        }
+    }
 }
 
 /// One request to the kept JVM of `root`.
@@ -452,5 +486,29 @@ mod tests {
         assert_eq!(eval_ms(&json!({})), 30_000);
         assert_eq!(eval_ms(&json!({"timeout_ms": 1100})), 1100);
         assert_eq!(eval_seconds(&json!({"timeout_ms": 1100})), 60.0);
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    #[test]
+    fn inferred_test_root_does_not_duplicate_subproject() {
+        let mut ask = request::ask(
+            "run_tests",
+            &json!({"paths":["sub/test/a_test.clj::one", "a.b"]}),
+            &Plan::default(),
+        )
+        .unwrap();
+        rebase_paths(&mut ask, Path::new("/repo"), Path::new("/repo/sub"));
+        assert_eq!(ask.arg["paths"], json!(["test/a_test.clj::one", "a.b"]));
+    }
+
+    #[test]
+    fn unverified_run_cannot_pass() {
+        assert!(!verified(true, "before", true, "after"));
+        assert!(!verified(false, "same", false, "same"));
+        assert!(verified(true, "same", true, "same"));
     }
 }
