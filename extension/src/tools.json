@@ -412,6 +412,7 @@
   {
     "activity": {
       "label": "Find changed files",
+      "presenter": "generic",
       "show_start": false
     },
     "doc": "Snapshot the session worktree against HEAD, including untracked files, deletions and both sides of renames. Paths are relative to the session root. Incomplete results are not safe for narrowing tests.",
@@ -444,6 +445,7 @@
   {
     "activity": {
       "label": "Refresh Clojure nREPL",
+      "presenter": "generic",
       "show_start": false
     },
     "doc": "Reload changed namespaces in this session\u2019s managed JVM nREPL without restarting it or losing the eval history. With no namespaces, inspect the worktree against HEAD. For an incomplete snapshot, deleted or moved files, or classpath changes, review the changes before reloading specific namespaces. This never restarts; ask for consent before stopping a REPL, since restarting loses bindings. External nREPLs and shadow-cljs are not changed.",

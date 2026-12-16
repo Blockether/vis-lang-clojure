@@ -148,5 +148,9 @@ mod tests {
             ]
         );
         assert!(ROWS.iter().all(|row| row["parameters"].is_array()));
+        assert!(ROWS.iter().all(|row| {
+            row.get("activity")
+                .is_none_or(|activity| activity["presenter"].is_string())
+        }));
     }
 }

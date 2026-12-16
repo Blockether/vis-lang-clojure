@@ -61,7 +61,7 @@
    already consumed, then spuriously times out and evicts the connection. Every
    op that drives this connection's transport takes the lock so reads never
    interleave. Lock acquisition consumes the request budget too. Reentrancy lets
-   nested drives (probe! -> server-cwd -> eval!) share the same connection."
+   nested drives on a connection share the same lock."
   [host port]
   (let [k (key-of host port)]
     (or (get @conn-locks k) (get (swap! conn-locks update k #(or % (ReentrantLock.))) k))))
@@ -949,23 +949,23 @@
           :else :unknown)))
 
 (defn- server-cwd
-  "Best-effort working directory of the server JVM via a single
-   `(System/getProperty \"user.dir\")` eval. Returns a path string or nil
-   (e.g. a non-JVM cljs runtime where `System` is undefined). Never throws."
-  [host port timeout-ms]
-  (try (let [r
-             (eval! {:host host
-                     :port port
-                     :code "(System/getProperty \"user.dir\")"
-                     :timeout-ms timeout-ms})
+  "Read server cwd on the probe session, leaving the user eval history alone."
+  [client host port deadline]
+  (try (let [sid
+             (health-session-id-for client host port)
 
-             v
-             (get r "value")]
+             session
+             (nrepl/client-session client :session sid)
 
-         (when (string? v)
-           (let [parsed (try (edn/read-string v) (catch Throwable _ nil))]
-             (when (and (string? parsed) (seq parsed)) parsed))))
-       (catch Throwable _ nil)))
+             result
+             (combine (session {:op "eval" :code "(System/getProperty \"user.dir\")"}) deadline)
+
+             cwd
+             (some-> (get result "value")
+                     edn/read-string)]
+
+         (when (and (string? cwd) (seq cwd)) cwd))
+       (catch Exception _ nil)))
 
 (defn probe!
   "Best-effort liveness probe for the nREPL at `host:port`. Sends a single
@@ -998,7 +998,7 @@
                                  :versions (or versions {})
                                  :dialect (detect-dialect (or versions {}) ops)}
                           true
-                          (as-> m (if-let [cwd (server-cwd host port (remaining-ms deadline))]
+                          (as-> m (if-let [cwd (server-cwd client host port deadline)]
                                     (assoc m :cwd cwd)
                                     m))))]
 
