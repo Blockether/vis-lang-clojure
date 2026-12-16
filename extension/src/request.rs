@@ -34,7 +34,7 @@ pub const TEST_ANSWER_MARGIN_S: f64 = 15.0;
 /// What only a host knows: the project-relative paths and the code that runs.
 #[derive(Default)]
 pub struct Plan<'a> {
-    /// Paths of `format_code`, relative to the project root.
+    /// Paths of `format`, relative to the project root.
     pub targets: &'a [String],
     /// Code `repl_eval` evaluates: the repaired text when the reader changed it.
     pub code: &'a str,
@@ -43,7 +43,7 @@ pub struct Plan<'a> {
 /// The request of one tool, from its normalized arguments and the host's plan.
 pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
     match id {
-        "format_code" => format_code(args, plan),
+        "format" => format(args, plan),
         "check" => Ok(check(args)),
         "run_tests" => Ok(run_tests(args)),
         "repl_start" => Ok(repl_start(args)),
@@ -59,27 +59,51 @@ pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
     }
 }
 
-/// A source string, or the prepared paths, with the checks the caller needs.
-fn format_code(args: &Value, plan: &Plan<'_>) -> Result<Ask> {
-    let paths = list(args, "paths");
-    let source = text(args, "source").filter(|text| !text.is_empty());
-    let is_written = flag(args, "is_written");
-    if paths.is_empty() == source.is_none() {
-        return invalid("format_code requires paths or source, not both");
+/// The exact paths the caller named, without dropping or trimming invalid entries.
+pub fn format_paths(args: &Value) -> Result<Vec<&str>> {
+    let source = text(args, "source");
+    let paths = args.get("paths").filter(|value| !value.is_null());
+    match (source, paths) {
+        (Some(_), None) => Ok(vec![]),
+        (None, Some(paths)) => {
+            let paths = match paths {
+                Value::String(path) => vec![Some(path.as_str())],
+                Value::Array(paths) => paths.iter().map(Value::as_str).collect(),
+                _ => return invalid("format paths must be strings"),
+            };
+            if paths.is_empty() {
+                return invalid("format paths must not be empty");
+            }
+            paths
+                .into_iter()
+                .map(|path| {
+                    path.filter(|path| !path.trim().is_empty()).ok_or_else(|| {
+                        Error::fault(
+                            "invalid-arguments",
+                            "format paths must be non-blank strings",
+                            None,
+                        )
+                    })
+                })
+                .collect()
+        }
+        _ => invalid("format requires paths or source, not both"),
     }
-    if source.is_some() && is_written {
-        return invalid("is_written requires paths");
+}
+
+/// The `write` key belongs to the private JVM protocol, not the public tool.
+fn format(args: &Value, plan: &Plan<'_>) -> Result<Ask> {
+    let paths = format_paths(args)?;
+    if let Some(source) = text(args, "source") {
+        return Ok(Ask::new("format", json!({"code": source})));
     }
-    if paths.iter().any(|path| path.trim().is_empty()) {
-        return invalid("format_code paths must not be blank");
+    if plan.targets.len() != paths.len() || plan.targets.iter().any(|path| path.trim().is_empty()) {
+        return invalid("format requires resolved paths");
     }
-    Ok(match source {
-        Some(source) => Ask::new("format", json!({"code": source})),
-        None => Ask::new(
-            "format",
-            json!({"paths": plan.targets, "write": is_written}),
-        ),
-    })
+    Ok(Ask::new(
+        "format",
+        json!({"paths": plan.targets, "write": !flag(args, "dry")}),
+    ))
 }
 
 /// A lint of the given source, of the given paths, or of the whole project.

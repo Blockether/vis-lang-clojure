@@ -5,12 +5,12 @@
       "presenter": "format",
       "show_start": false
     },
-    "doc": "Format Clojure with zprint, or cljfmt when the project has no zprint config.\n\nGive paths or source, not both. With source, no file changes. With paths, the result lists the files that differ, and is_written rewrites them. Give a directory to format the Clojure files in it and its subdirectories.",
-    "id": "format_code",
+    "doc": "Format Clojure with zprint, or cljfmt when the project has no zprint config.\n\nGive non-empty paths or source, not both. Paths name existing files or directories; directories are walked recursively. Changed files are written unless dry is true. Source, including an empty string, is always formatted in memory.",
+    "id": "format",
     "parameters": [
       {
-        "default": [],
-        "doc": "Files or directories to format.",
+        "default": null,
+        "doc": "Existing files or directories to format.",
         "name": "paths",
         "required": false,
         "type": [
@@ -38,8 +38,8 @@
       },
       {
         "default": false,
-        "doc": "Rewrite the files that differ.",
-        "name": "is_written",
+        "doc": "Report what would change without writing files.",
+        "name": "dry",
         "required": false,
         "type": "boolean"
       }

@@ -1,6 +1,6 @@
 (ns com.blockether.vis.lang.clojure.format
   "Config-driven Clojure source formatter behind the `format` verb
-   (`clj.format_code`).
+   (`clj.format`).
 
    TWO backends live here, and the choice is TRANSPARENT to callers — they
    just format; this namespace picks the formatter from the
@@ -215,7 +215,7 @@
    zprint/cljfmt are PURE functions of (source, opts), and `opts` is fully
    determined by the governing config file + its mtime — so this key is total:
    an edited file, an edited `.zprint.edn`, or a different backend all miss.
-   Without it every `format_code` re-runs zprint's layout search over files it
+   Without it every `format` re-runs zprint's layout search over files it
    has already proven unchanged, which is seconds per call on deeply nested
    namespaces."
   (atom {}))

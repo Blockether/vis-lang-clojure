@@ -1,6 +1,6 @@
 [
   {
-    "tool": "format_code",
+    "tool": "format",
     "options": {
       "source": "(+  1 2)\n"
     },
@@ -14,12 +14,11 @@
     }
   },
   {
-    "tool": "format_code",
+    "tool": "format",
     "options": {
       "paths": [
         "."
-      ],
-      "is_written": true
+      ]
     },
     "answers": {
       "format": {
@@ -46,9 +45,19 @@
     }
   },
   {
-    "tool": "format_code",
+    "tool": "format",
+    "options": {"paths": "src", "dry": true},
+    "request": {"paths": ["src"], "write": false}
+  },
+  {
+    "tool": "format",
+    "options": {"source": "", "dry": true},
+    "request": {"code": ""}
+  },
+  {
+    "tool": "format",
     "options": {},
-    "error": "format_code requires paths or source, not both"
+    "error": "format requires paths or source, not both"
   },
   {
     "tool": "check",

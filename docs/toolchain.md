@@ -5,10 +5,10 @@ See the [README](../README.md) to install the extension and find its tools.
 ## Tools
 
 ```python
-clj.format_code(["src"])                         # check: list the files that need formatting
-clj.format_code(["src"], is_written=True)        # zprint, or cljfmt when that is the project's config
-clj.format_code(source="(defn f [x](* x 2))")    # format a snippet, nothing written
-clj.lint_code(["src"])                           # clj-kondo + reflection warnings
+clj.format(paths=["src"])                       # write the files that need formatting
+clj.format(paths=["src"], dry=True)             # preview without writing
+clj.format(source="(defn f [x](* x 2))")        # format a snippet in memory
+clj.check(paths=["src"])                        # clj-kondo + compiler warnings
 clj.run_tests(["test"])                          # Lazytest, clojure.test, Cognitect test-runner, Kaocha
 clj.run_tests(["test/app/core_test.clj::adds"])  # one test
 clj.run_tests(["test"], coverage=True)           # + coverage gaps (ClojureStorm + Clofidence)
@@ -29,7 +29,7 @@ It asks the JVM verb `repl-check`, which reads the code with Clojure's own reade
 The reader only reads: `#=` and record literals are reported, not evaluated.
 Other reader tags stay data, and an alias needs no loaded namespace.
 
-- `format_code` changes layout only. It does not repair broken structure.
+- `format` changes layout only. It does not repair broken structure.
 - After a `py3` block, `after_edit` walks the project, checks the files that changed, and repairs
   the ones whose indentation shows the missing closers.
   These checks happen after writes. They do not make the block transactional or roll back its effects.

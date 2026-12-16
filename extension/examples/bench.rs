@@ -102,7 +102,7 @@ fn main() {
         "wrote": true
     })).collect::<Vec<_>>()});
     time("map 50 formatted files", 50, || {
-        map::format_files(formatted["files"].as_array().expect("rows"), true)
+        map::format_files(formatted["files"].as_array().expect("rows"))
     });
 
     let each = Duration::from_millis(1);

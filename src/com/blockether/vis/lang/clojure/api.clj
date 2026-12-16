@@ -516,7 +516,7 @@
       (merge {"before" code "after" out}))))
 
 (defn clj-format-fn
-  "Format Clojure source for the `format` verb (`clj.format_code`). Accepts:
+  "Format Clojure source for the `format` verb (`clj.format`). Accepts:
      - a raw code string / {\"code\": ...}   -> the formatted \"text\" + changed? + char delta
      - {\"path\": \"src/foo.clj\"}              -> format that file IN PLACE
      - {\"paths\": [\"src\" \"test\" ...]}        -> format those paths IN PLACE; a
@@ -536,29 +536,43 @@
          paths
          (when (map? arg) (get arg "paths"))
 
-         path
-         (when-let [p (and (map? arg)
-                           (let [p (get arg "path")]
-                             (when-not (str/blank? (str p)) p)))]
-           (let [f (io/file (str p))]
-             (str (if (.isAbsolute f) f (io/file root (str p))))))
+         named
+         (get arg "path")
 
          has-code?
-         (and (map? arg) (string? (get arg "code")))
+         (and (map? arg) (contains? arg "code"))
 
          write?
-         (not (and (map? arg) (false? (get arg "write"))))
+         (not (false? (get arg "write")))
 
-         bad-paths?
-         (and (some? paths)
-              (not (and (sequential? paths)
-                        (every? #(and (string? %) (not (str/blank? %))) paths))))]
+         path-word?
+         (fn [p] (and (string? p) (not (str/blank? p))))
 
-     (when (or bad-paths?
-               (> (count (filter identity [has-code? path (seq paths)])) 1)
-               (and has-code? (true? (get arg "write"))))
-       (throw (ex-info "format takes one target; write requires a file target"
-                       {:type :clj/bad-args})))
+         resolve-path
+         (fn [p]
+           (let [f (io/file p)]
+             (if (.isAbsolute f) f (io/file root p))))
+
+         path
+         (when (path-word? named) (resolve-path named))]
+
+     (when (and (map? arg)
+                (or (some #(not (contains? #{"code" "path" "paths" "write"} %)) (keys arg))
+                    (not= 1 (count (filter #(contains? arg %) ["code" "path" "paths"])))
+                    (and has-code? (not (string? (get arg "code"))))
+                    (and (contains? arg "path") (not path))
+                    (and (contains? arg "paths")
+                         (not (and (sequential? paths) (seq paths) (every? path-word? paths))))
+                    (and (contains? arg "write")
+                         (or has-code? (not (boolean? (get arg "write")))))))
+       (throw (ex-info "format requires exactly one valid target" {:type :clj/bad-args})))
+     (when (and path (not (.isFile ^java.io.File path)))
+       (throw (ex-info (str "format target is not an existing file: " named) {:type :clj/bad-args})))
+     (doseq [p paths
+             :let [^java.io.File f (resolve-path p)]]
+       (when-not (or (.isFile f) (.isDirectory f))
+         (throw (ex-info (str "format target is not an existing file or directory: " p)
+                         {:type :clj/bad-args}))))
      (if (seq paths)
        (let [files (mapv #(clj-format-one-file! env write? %) (expand-clj-source-files root paths))]
          (host/success {:result {"op" "clj-format"
@@ -576,11 +590,7 @@
             (throw
               (ex-info
                 "format expects a code string, {\"code\": ...}, {\"path\": ...}, {\"paths\": [...]}"
-                {:type :clj/bad-args
-                 :got arg
-                 :examples ["clj.format_code(source=\"(defn f [x]\\n(* x 2))\")"
-                            "clj.format_code(source=\"...\")" "clj.format_code([\"src/foo.clj\"])"
-                            "clj.format_code([\"src\", \"test\"])"]})))
+                {:type :clj/bad-args})))
 
           for-path
           (or path (:workspace/root env))

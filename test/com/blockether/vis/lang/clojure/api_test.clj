@@ -28,6 +28,25 @@
         (expect (str/includes? (get r "text") "(* x 2)"))
         (expect (not= "(defn f [x]\n(* x 2))" (get r "text")))
         (expect (nil? (get r "path")))))
+  (it "formats empty source in memory"
+      (let [r (result (api/clj-format-fn {:workspace/root "."} {"code" ""}))]
+        (expect (= "" (get r "text")))
+        (expect (not (contains? r "wrote")))))
+  (it "rejects invalid JVM requests before writing any file"
+      (let [dir (temp-dir)
+            file (io/file dir "sample.clj")
+            code "(defn f [x]\n(* x 2))"
+            env {:workspace/root (str dir)}]
+        (spit file code)
+        (doseq [arg [{} {"paths" []} {"paths" ["sample.clj" " "]}
+                     {"paths" ["sample.clj" "missing.clj"]}
+                     {"code" "" "paths" []} {"code" "" "paths" ["sample.clj"]}
+                     {"paths" ["sample.clj"] "write" "false"}
+                     {"paths" ["sample.clj"] "is_written" false}]]
+          (expect (try (api/clj-format-fn env arg)
+                       false
+                       (catch clojure.lang.ExceptionInfo _ true)) (pr-str arg))
+          (expect (= code (slurp file))))))
   (it "leaves missing delimiters for the repair hook, not the formatter"
       (let [code
             "(defn f [x]\n(* x 2)"
@@ -78,7 +97,7 @@
           (expect (= (slurp (io/file dir "a.clj")) (get-in files ["a.clj" "after"])))
           (expect (not-any? #(contains? (get files "b.clj") %) ["before" "after"])))))
   ;; Blockether/vis#321: a format check reports what would change and writes nothing.
-  (it "checks a batch without writing when write is false"
+  (it "previews a batch without writing in dry mode"
       (let [dir
             (temp-dir)
 
@@ -100,7 +119,7 @@
           (expect (false? (get one "wrote")))
           (expect (str/includes? (get one "after") "\n  (* x 2))"))
           (expect (= code (slurp file))))))
-  (it "checks one file without writing when write is false"
+  (it "previews one file without writing in dry mode"
       (let [dir
             (temp-dir)
 

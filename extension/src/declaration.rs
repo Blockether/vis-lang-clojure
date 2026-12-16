@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "format_code",
+                "format",
                 "check",
                 "run_tests",
                 "repl_start",

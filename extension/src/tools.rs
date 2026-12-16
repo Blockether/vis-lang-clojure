@@ -37,7 +37,7 @@ const CHECK_TIMEOUT_S: u64 = 60;
 /// Run one declared tool. Its arguments are already normalized.
 pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
     match id {
-        "format_code" => format_code(cx, &args).await,
+        "format" => format(cx, &args).await,
         "check" => check(cx, &args).await,
         "run_tests" => run_tests(cx, &args).await,
         "repl_start" => repl_start(cx, &args).await,
@@ -52,8 +52,8 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
 }
 
 /// Format a source string, or the files a caller named.
-async fn format_code(cx: &CallContext, args: &Value) -> Result<Value> {
-    let (root, ask) = format_ask(cx, args).await?;
+async fn format(cx: &CallContext, args: &Value) -> Result<Value> {
+    let (root, ask) = format_ask(&workspace(cx).await?, args)?;
     let answer = send(cx, &root, &ask, bridge::DEFAULT_TIMEOUT).await?;
     match ask.arg.get("code").and_then(Value::as_str) {
         Some(source) => encode(map::format_source(source, &answer)),
@@ -63,7 +63,7 @@ async fn format_code(cx: &CallContext, args: &Value) -> Result<Value> {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            encode(map::format_files(&files, request::flag(args, "is_written")))
+            encode(map::format_files(&files))
         }
     }
 }
@@ -133,12 +133,26 @@ async fn send(cx: &CallContext, root: &Path, ask: &Ask, timeout: Duration) -> Re
 }
 
 /// The project a tool works in, and the request it sends there.
-async fn format_ask(cx: &CallContext, args: &Value) -> Result<(PathBuf, Ask)> {
-    let paths = request::list(args, "paths");
+fn format_ask(workspace: &Path, args: &Value) -> Result<(PathBuf, Ask)> {
+    let paths = request::format_paths(args)?;
     let cwd = request::text(args, "cwd").unwrap_or_default();
-    let workspace = workspace(cx).await?;
-    let base = at(&workspace, if cwd.is_empty() { "." } else { cwd });
+    let base = at(workspace, if cwd.is_empty() { "." } else { cwd });
     let named: Vec<PathBuf> = paths.iter().map(|path| at(&base, path)).collect();
+    for path in &named {
+        if !path
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() || meta.is_dir())
+        {
+            return Err(Error::fault(
+                "invalid-arguments",
+                format!(
+                    "format target is not an existing file or directory: {}",
+                    path.display()
+                ),
+                None,
+            ));
+        }
+    }
     let start = if cwd.is_empty() && !named.is_empty() {
         named[0].clone()
     } else {
@@ -150,7 +164,7 @@ async fn format_ask(cx: &CallContext, args: &Value) -> Result<(PathBuf, Ask)> {
         targets: &targets,
         code: "",
     };
-    Ok((root, request::ask("format_code", args, &plan)?))
+    Ok((root, request::ask("format", args, &plan)?))
 }
 
 /// Evaluate code in the project's live REPL, keeping its state between calls.
@@ -358,6 +372,20 @@ mod tests {
             "src/a.clj"
         );
         assert_eq!(relative(Path::new("/p"), Path::new("/q/a.clj")), "/q/a.clj");
+    }
+
+    #[test]
+    fn format_does_not_send_a_batch_with_a_missing_target() {
+        let workspace = std::env::current_dir().unwrap();
+        let error = format_ask(
+            &workspace,
+            &json!({"paths": ["Cargo.toml", "missing-format-target.clj"]}),
+        )
+        .expect_err("the batch is rejected before the JVM sees it");
+        let Error::Handler(fault) = error else {
+            panic!("expected a handler fault");
+        };
+        assert!(fault.message.contains("missing-format-target.clj"));
     }
 
     #[test]

@@ -26,7 +26,7 @@ library from Clojars; Vis grants the extension the Clojure and Maven caches it n
 
 | Tool | Purpose |
 | --- | --- |
-| `clj.format_code` | Format files or a snippet. Set `is_written=True` to write the changes. |
+| `clj.format` | Format files in place or format a snippet in memory. Set `dry=True` to preview file changes. |
 | `clj.check` | Run clj-kondo and report compiler reflection and boxed-math warnings. |
 | `clj.run_tests` | Run project tests. Set `coverage=True` to measure coverage. |
 | `clj.repl_start` | Start a project nREPL for this session. |

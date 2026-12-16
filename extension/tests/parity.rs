@@ -123,7 +123,7 @@ fn the_verb_of_every_tool_is_the_one_the_library_answers() {
         };
         verbs.push((tool.to_owned(), ask.verb, ask.op));
     }
-    assert!(verbs.contains(&("format_code".into(), "format", "")));
+    assert!(verbs.contains(&("format".into(), "format", "")));
     assert!(verbs.contains(&("check".into(), "lint", "")));
     assert!(verbs.contains(&("run_tests".into(), "test", "")));
     assert!(verbs.contains(&("repl_start".into(), "repl", "start")));
@@ -135,14 +135,42 @@ fn the_verb_of_every_tool_is_the_one_the_library_answers() {
 fn formatting_without_paths_or_source_is_refused() {
     let refused = fixtures()
         .into_iter()
-        .find(|entry| {
-            entry["error"].as_str() == Some("format_code requires paths or source, not both")
-        })
+        .find(|entry| entry["error"].as_str() == Some("format requires paths or source, not both"))
         .expect("the fixture has the case");
-    let row = declaration::row("format_code").expect("declared");
+    let row = declaration::row("format").expect("declared");
     let args = declaration::normalize(row, arguments(&refused)).expect("the arguments are typed");
-    let error = request::ask("format_code", &args, &Plan::default()).expect_err("it is refused");
+    let error = request::ask("format", &args, &Plan::default()).expect_err("it is refused");
     assert!(said(error).contains("paths or source, not both"));
+}
+
+#[test]
+fn format_refuses_old_flags_and_unsafe_targets() {
+    let row = declaration::row("format").expect("declared");
+    for flag in ["is_written", "write"] {
+        let error = declaration::normalize(row, json!({"paths": ["src"], flag: false}))
+            .expect_err("the public tool refuses the old flag");
+        assert_eq!(said(error), format!("Unknown argument {flag}."));
+    }
+    for dry in [json!("true"), json!(1), Value::Null] {
+        let error = declaration::normalize(row, json!({"paths": "src", "dry": dry}))
+            .expect_err("dry must be a boolean");
+        assert!(said(error).contains("Argument dry must match"));
+    }
+    for call in [
+        json!({"paths": []}),
+        json!({"paths": " "}),
+        json!({"paths": ["src", " "]}),
+        json!({"paths": ["src", 1]}),
+        json!({"paths": [], "source": ""}),
+        json!({"paths": ["src"], "source": ""}),
+        json!({"paths": ["src"]}),
+    ] {
+        let args = declaration::normalize(row, call.clone()).expect("typed arguments");
+        assert!(
+            request::ask("format", &args, &Plan::default()).is_err(),
+            "{call}"
+        );
+    }
 }
 
 #[test]
@@ -151,11 +179,15 @@ fn formatted_files_report_what_changed_and_what_was_written() {
         .into_iter()
         .find_map(|entry| entry["answers"]["format"]["files"].as_array().cloned())
         .expect("the fixture has formatted files");
-    let result = map::format_files(&files, true);
+    let result = map::format_files(&files);
     assert_eq!(result.changed, ["src/a.clj"]);
     assert_eq!(result.unchanged, ["src/b.clj"]);
     assert!(result.is_written);
     assert_eq!(result.language, "clojure");
+    let dry = json!([{"path": "src/a.clj", "changed": true, "wrote": false}]);
+    let preview = map::format_files(dry.as_array().unwrap());
+    assert_eq!(preview.changed, ["src/a.clj"]);
+    assert!(!preview.is_written);
 }
 
 #[test]

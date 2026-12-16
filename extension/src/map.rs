@@ -71,7 +71,7 @@ pub fn format_source(source: &str, result: &Value) -> FormatResult {
 }
 
 /// The files formatting read, split into rewritten and unchanged.
-pub fn format_files(files: &[Value], is_written: bool) -> FormatResult {
+pub fn format_files(files: &[Value]) -> FormatResult {
     let mut changed = Vec::new();
     let mut unchanged = Vec::new();
     let (mut added, mut removed) = (0_u64, 0_u64);
@@ -93,7 +93,7 @@ pub fn format_files(files: &[Value], is_written: bool) -> FormatResult {
         changed,
         unchanged,
         source: String::new(),
-        is_written: is_written && wrote,
+        is_written: wrote,
         lines_added: added,
         lines_removed: removed,
         ..FormatResult::default()
