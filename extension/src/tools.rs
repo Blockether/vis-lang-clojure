@@ -40,7 +40,22 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
         "format" => format(cx, &args).await,
         "check" => check(cx, &args).await,
         "run_tests" => run_tests(cx, &args).await,
-        "affected" => encode(vis_lang::affected(cx).await?),
+        "affected" => {
+            let mut changes = vis_lang::affected(cx).await?;
+            if let Some(cwd) = request::text(&args, "cwd").filter(|s| !s.is_empty()) {
+                let root = root_of(cx, cwd, &[]).await?;
+                project_changes(cx, &root, &mut changes).await?;
+            }
+            encode(changes)
+        }
+        "watch_changes" => {
+            let since = request::text(&args, "since").ok_or(Error::BadArguments)?;
+            let wait = args["wait_ms"]
+                .as_u64()
+                .ok_or(Error::BadArguments)?
+                .min(30_000) as u32;
+            encode(vis_lang::wait_for_changes(cx, since, wait).await?)
+        }
         "repl_refresh" => repl_refresh(cx, &args).await,
         "repl_start" => repl_start(cx, &args).await,
         "repl_status" | "repl_stop" | "repl_connect" => repl_op(cx, id, &args).await,
@@ -51,6 +66,48 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
             None,
         )),
     }
+}
+
+/// Keep session-relative paths (including deletions) under the selected project.
+fn scope_paths(paths: &mut Vec<String>, base: &Path, root: &Path) {
+    paths.retain(|path| base.join(path).starts_with(root));
+}
+
+pub(crate) async fn project_changes(
+    cx: &CallContext,
+    root: &Path,
+    changes: &mut vis_lang::Affected,
+) -> Result<PathBuf> {
+    let base = cx.session_root().await?.ok_or_else(|| {
+        Error::fault(
+            "clojure-root",
+            "The session has no root for changed paths.",
+            None,
+        )
+    })?;
+    if !root.starts_with(&base) && !base.starts_with(root) {
+        return Err(Error::fault(
+            "clojure-root",
+            "The project is outside the session root.",
+            None,
+        ));
+    }
+    scope_paths(&mut changes.paths, &base, root);
+    Ok(base)
+}
+
+pub(crate) fn change_note(complete: bool, paths: &[String]) -> String {
+    if !complete {
+        return "[Clojure REPL: incomplete change history; loaded code may be stale.]\n".into();
+    }
+    if paths.is_empty() {
+        return String::new();
+    }
+    let shown = &paths[..paths.len().min(8)];
+    format!(
+        "[Clojure REPL: {} path(s) changed since start or automatic refresh; loaded code may be stale: {shown:?}]\n",
+        paths.len()
+    )
 }
 
 /// Format a source string, or the files a caller named.
@@ -492,6 +549,20 @@ mod tests {
 #[cfg(test)]
 mod revision_tests {
     use super::*;
+
+    #[test]
+    fn nested_refresh_and_eval_only_see_project_changes() {
+        let mut paths = vec![
+            "sub/src/x.clj".into(),
+            "sub2/deps.edn".into(),
+            "README.md".into(),
+        ];
+        scope_paths(&mut paths, Path::new("/repo"), Path::new("/repo/sub"));
+        assert_eq!(paths, ["sub/src/x.clj"]);
+        assert!(change_note(true, &paths).contains("sub/src/x.clj"));
+        assert!(change_note(true, &[]).is_empty());
+        assert!(change_note(false, &[]).contains("incomplete"));
+    }
 
     #[test]
     fn inferred_test_root_does_not_duplicate_subproject() {

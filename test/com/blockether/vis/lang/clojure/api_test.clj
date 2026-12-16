@@ -22,6 +22,9 @@
 
 (defdescribe
   refresh-test
+  (it "follows transitive dependents without expanding to unrelated libraries"
+      (let [deps {"app" #{"mid" "other"} "mid" #{"base"} "base" #{} "other" #{}}]
+        (expect (= #{"app" "mid" "base"} (#'api/with-dependents deps #{"base"})))))
   (it
     "routes refresh to the session JVM and keeps the original nREPL eval history"
     (let [srv
@@ -53,34 +56,38 @@
           (fn [paths]
             {"changes" {"complete" true "paths" paths "revision" "test-revision"}})]
 
-      (try (with-redefs [repl-manager/live-repl-for-dir (constantly {:port port})]
-             (expect (= "42"
-                        (eval! (str "(do (require '"
-                                    ns-name
-                                    ") (def user-refresh-value 42) user-refresh-value)"))))
-             (alter-var-root (ns-resolve (symbol ns-name) 'observed) (constantly :stale))
-             (expect (try
-                       (api/repl-start-fn env "refresh" (changes [source (str source ".deleted")]))
+      (try
+        (with-redefs [repl-manager/live-repl-for-dir (constantly {:port port})]
+          (expect (= "42"
+                     (eval! (str "(do (require '"
+                                 ns-name
+                                 ") (def user-refresh-value 42) user-refresh-value)"))))
+          (alter-var-root (ns-resolve (symbol ns-name) 'observed) (constantly :stale))
+          (expect (try (api/repl-start-fn env "refresh" (changes [source (str source ".deleted")]))
                        false
                        (catch clojure.lang.ExceptionInfo _ true)))
-             (expect (= :stale (var-get (ns-resolve (symbol ns-name) 'observed))))
-             (require (symbol dependent))
-             (let [obsolete (intern (symbol ns-name) 'obsolete 1)]
-               (alter-meta! obsolete
-                            assoc
-                            :file
-                            (:file (meta (ns-resolve (symbol ns-name) 'observed))))
-               (let [answer (result (api/repl-start-fn env "refresh" (changes [consumer source])))]
-                 (expect (= :fresh (var-get (ns-resolve (symbol dependent) 'snapshot))))
-                 (expect (nil? (ns-resolve (symbol ns-name) 'obsolete)))
-                 (expect (= [ns-name dependent] (:reloaded answer)))
-                 (expect (= []
-                            (:reloaded
-                              (result (api/repl-start-fn env "refresh" (changes ["README.md"]))))))
-                 (expect (= "test-revision" (:revision answer)))))
-             (expect (= "[42 42]" (eval! "[*1 user-refresh-value]")))
-             (expect (= :fresh (var-get (ns-resolve (symbol ns-name) 'observed)))))
-           (finally (nc/close-all!) (server/stop-server srv))))))
+          (expect (= :stale (var-get (ns-resolve (symbol ns-name) 'observed))))
+          (require (symbol dependent))
+          (let [obsolete (intern (symbol ns-name) 'obsolete 1)]
+            (alter-meta! obsolete
+                         assoc
+                         :file
+                         (:file (meta (ns-resolve (symbol ns-name) 'observed))))
+            (let [answer (result (api/repl-start-fn env "refresh" (changes [consumer source])))]
+              (expect (= :fresh (var-get (ns-resolve (symbol dependent) 'snapshot))))
+              (expect (nil? (ns-resolve (symbol ns-name) 'obsolete)))
+              (expect (= [ns-name dependent] (:reloaded answer)))
+              (expect (= []
+                         (:reloaded (result
+                                      (api/repl-start-fn env "refresh" (changes ["README.md"]))))))
+              (expect (= "test-revision" (:revision answer)))))
+          (alter-var-root (ns-resolve (symbol dependent) 'snapshot) (constantly :stale))
+          (let [answer (result (api/repl-start-fn env "refresh" (changes [source])))]
+            (expect (= [ns-name dependent] (:reloaded answer)))
+            (expect (= :fresh (var-get (ns-resolve (symbol dependent) 'snapshot)))))
+          (expect (= "[42 42]" (eval! "[*1 user-refresh-value]")))
+          (expect (= :fresh (var-get (ns-resolve (symbol ns-name) 'observed)))))
+        (finally (nc/close-all!) (server/stop-server srv))))))
 
 ;; A code string is formatted in memory: the caller gets the formatted TEXT
 ;; back, because nothing was written for it to read.

@@ -230,6 +230,25 @@ async fn call_inner(
     // One attempt: a failure carries its cause and is never repeated.
     let answer = if verb == "repl" && op == "refresh" && arg["namespaces"] == json!([]) {
         refresh(cx, &mut process, root, arg, timeout).await
+    } else if verb == "repl-eval" {
+        // Observe under the same lane lock as refresh. Evaluation never acknowledges changes.
+        let note = match process.revision.as_deref() {
+            Some(revision) => eval_note(cx, root, revision)
+                .await
+                .unwrap_or_else(|_| crate::tools::change_note(false, &[])),
+            None => crate::tools::change_note(false, &[]),
+        };
+        request(cx, &mut process, root, verb, arg, op, timeout)
+            .await
+            .map(|mut answer| {
+                if !note.is_empty() && answer.is_object() {
+                    answer["out"] = json!(format!(
+                        "{note}{}",
+                        answer["out"].as_str().unwrap_or_default()
+                    ));
+                }
+                answer
+            })
     } else {
         let baseline = if verb == "repl" && op == "start" {
             vis_lang::affected(cx).await.ok().filter(|s| s.complete)
@@ -303,6 +322,12 @@ async fn spawn(cx: &CallContext, boot: &Path, launch: &jvm::Launch) -> Result<Pr
     })
 }
 
+async fn eval_note(cx: &CallContext, root: &Path, revision: &str) -> Result<String> {
+    let mut changes = vis_lang::affected_since(cx, revision).await?;
+    crate::tools::project_changes(cx, root, &mut changes).await?;
+    Ok(crate::tools::change_note(changes.complete, &changes.paths))
+}
+
 /// Hold the main lane from cursor lookup through acknowledgement. A failed or
 /// explicit reload cannot acknowledge other files from the same revision.
 async fn refresh(
@@ -312,21 +337,12 @@ async fn refresh(
     mut arg: Value,
     timeout: Duration,
 ) -> Result<Value> {
-    let revision = process.revision.as_deref().ok_or_else(|| {
-        Error::fault(
-            "clojure-repl",
-            "No complete start revision. Pass namespaces explicitly.",
-            None,
-        )
-    })?;
-    let changes = vis_lang::affected_since(cx, revision).await?;
-    let base = cx.session_root().await?.ok_or_else(|| {
-        Error::fault(
-            "clojure-root",
-            "The session has no root for changed paths.",
-            None,
-        )
-    })?;
+    let revision = process
+        .revision
+        .as_deref()
+        .ok_or_else(|| Error::fault("clojure-repl", "No complete start revision.", None))?;
+    let mut changes = vis_lang::affected_since(cx, revision).await?;
+    let base = crate::tools::project_changes(cx, root, &mut changes).await?;
     arg["changes"] = json!({
         "revision": changes.revision,
         "complete": changes.complete,
@@ -343,7 +359,7 @@ async fn refresh(
     {
         return Err(Error::fault(
             "clojure-repl",
-            "Inputs changed during refresh or could not be verified. Refresh again before evaluating.",
+            "Inputs changed during refresh or could not be verified.",
             None,
         ));
     }

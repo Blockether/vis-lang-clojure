@@ -124,6 +124,12 @@ mod tests {
     }
 
     #[test]
+    fn affected_accepts_a_nested_project() {
+        let args = normalize(row("affected").unwrap(), json!({"cwd": "sub"})).unwrap();
+        assert_eq!(args["cwd"], "sub");
+    }
+
+    #[test]
     fn an_unknown_argument_is_refused() {
         let row = row("repl_status").unwrap();
         assert!(normalize(row, json!({"directory": "src"})).is_err());
@@ -144,6 +150,7 @@ mod tests {
                 "repl_connect",
                 "repl_eval",
                 "affected",
+                "watch_changes",
                 "repl_refresh"
             ]
         );

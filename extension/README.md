@@ -37,18 +37,24 @@ hooks only use cached dependencies; they do not resolve missing dependencies.
 
 ## Refresh and affected tests
 
-`clj.affected()` reports the gateway's dirty paths and revision. `clj.run_tests(affected=True)`
-uses a fresh runner. It narrows a bare JVM run only if every change is an indexed `*_test.clj`
-with `(ns ^:vis/isolated example.core-test ...)`. Mark a namespace only if changing it cannot affect
+`clj.affected(cwd="sub")` reports dirty paths under one project, relative to the session root.
+Omit `cwd` for the whole checkout. `clj.watch_changes(since=revision, wait_ms=30000)` waits for
+checkout changes and returns paths, a revision, a sequence number and a completeness flag.
+
+`clj.run_tests(affected=True)` uses a fresh runner. It narrows a bare JVM run only if every change is
+an indexed `*_test.clj` with `(ns ^:vis/isolated example.core-test ...)`. Mark a namespace only if changing it cannot affect
 other tests, even through dynamic loading or shared state. Otherwise the full selected suite runs.
 A changed or unverifiable revision prevents a passing verdict.
 
 `clj.repl_refresh()` reloads changed JVM namespaces in the managed nREPL, keeping the process and
-user eval history. Automatic refresh follows `:require` and `:use` among changed files since start
-or the last successful automatic refresh. It ignores document edits and unmaps removed source Vars.
-Use `namespaces` to give an explicit order or when the snapshot cannot be mapped
-safely. Reloaded source can redefine Vars; existing instances and compiled code can remain stale.
-Classpath changes need an explicit stop and start, which loses bindings. The tool never restarts.
+user eval history. Automatic refresh follows `:require` and `:use` through loaded project dependents
+of files changed since start or the last successful automatic refresh. It ignores document edits
+and files outside the project, and unmaps removed source Vars. Explicit `namespaces` reload only
+those named, in the given order, without advancing the automatic cursor.
+
+Before evaluation, `clj.repl_eval` checks for pending project changes. Its output notes changed paths
+or incomplete history. It does not reload or restart. Existing instances and compiled code can remain
+stale. Refresh does not change the classpath.
 
 ## Live check
 

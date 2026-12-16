@@ -96,19 +96,64 @@
     (comp (filter #(and (seq? %) (#{:require :use} (first %)))) (mapcat rest) (mapcat lib-names))
     clauses))
 
+(defn- isolated-result
+  [repl form]
+  (let [r (nrepl-client/eval-isolated! (assoc repl :code (pr-str form)))]
+    (if (and (not (get r "timed_out")) (not (get r "ex")) (get r "value"))
+      (edn/read-string (edn/read-string (get r "value")))
+      (throw (ex-info (str "Refresh failed; some namespaces may already have reloaded. "
+                           (get r "err"))
+                      {})))))
+
+(def ^:private loaded-paths-form
+  ;; The bridge has a different classpath. Ask the live JVM which project sources it uses.
+  '(fn
+    [root]
+    (require 'clojure.java.io 'clojure.string)
+    (let
+     [base (.toPath (.getCanonicalFile (clojure.java.io/file root)))]
+     (pr-str
+      (vec
+       (for
+        [lib (loaded-libs) :let
+         [stem (-> (str lib) (clojure.string/replace "-" "_") (clojure.string/replace "." "/")) url
+          (some clojure.java.io/resource [(str stem ".clj") (str stem ".cljc")])] :when
+         (and url (= "file" (.getProtocol url))) :let
+         [file (.getCanonicalFile (clojure.java.io/file url))] :when
+         (.startsWith (.toPath file) base)]
+        (.getPath file)))))))
+
+(defn- with-dependents
+  [deps changed]
+  (loop [selected changed]
+    (let [expanded (into selected
+                         (for [[lib requires] deps
+                               :when (some selected requires)]
+
+                           lib))]
+      (if (= selected expanded) selected (recur expanded)))))
+
 (defn- ordered-sources
-  [dir paths]
-  (let [sources
-        (mapv #(refresh-source dir %)
-              (remove #(re-find #"(?i)\.(md|rst|adoc)$" %) (distinct paths)))
+  [repl dir paths]
+  (let [changed
+        (remove #(re-find #"(?i)\.(md|rst|adoc)$" %) (distinct paths))
+
+        loaded
+        (when (seq changed) (isolated-result repl (list loaded-paths-form dir)))
+
+        sources
+        (mapv #(refresh-source dir %) (distinct (concat changed loaded)))
 
         pending
-        (into {} (map (juxt :name dependencies)) sources)]
+        (into {} (map (juxt :name dependencies)) sources)
+
+        selected
+        (with-dependents pending (set (map :name (take (count changed) sources))))]
 
     (when-not (= (count pending) (count sources))
       (throw (ex-info "Several changed files declare the same namespace" {})))
     (loop [left
-           pending
+           (select-keys pending selected)
 
            result
            []]
@@ -176,36 +221,16 @@
           "Refresh needs this session's managed JVM nREPL. External and ClojureScript REPLs are not changed."
           {})))
     (when (and (not namespaces) (not (true? (get changes "complete"))))
-      (throw
-        (ex-info
-          "The change list is incomplete. Pass namespaces explicitly; the nREPL was left untouched."
-          {})))
-    (let
-      [sources
-       (if namespaces
-         (mapv #(vector % nil) (distinct namespaces))
-         (try
-           (ordered-sources dir (get changes "paths"))
-           (catch Exception e
-             (throw
-               (ex-info
-                 (.getMessage e)
-                 {:hint
-                  (str
-                    "Pass namespaces explicitly for source-only reloads. "
-                    "Classpath changes require a restart, which loses bindings; refresh never restarts.")}
-                 e)))))
+      (throw (ex-info "The change list is incomplete. The nREPL was left untouched." {})))
+    (let [sources
+          (if namespaces
+            (mapv #(vector % nil) (distinct namespaces))
+            (ordered-sources repl dir (get changes "paths")))
 
-       answer
-       (if (seq sources)
-         (let [r (nrepl-client/eval-isolated! (assoc repl
-                                                :code (pr-str (list reload-form dir sources))))]
-           (if (and (not (get r "timed_out")) (not (get r "ex")) (get r "value"))
-             (edn/read-string (edn/read-string (get r "value")))
-             (throw (ex-info (str "Refresh failed; some namespaces may already have reloaded. "
-                                  (get r "err"))
-                             {}))))
-         {:reloaded [] :not_loaded []})]
+          answer
+          (if (seq sources)
+            (isolated-result repl (list reload-form dir sources))
+            {:reloaded [] :not_loaded []})]
 
       (assoc answer
         :revision (get changes "revision")
