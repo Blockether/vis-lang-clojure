@@ -1,2 +1,4 @@
 # The manifest check compares exact bytes, so keep this file LF on Windows too.
 extension/vis-extension.json text eol=lf
+# The manifest embeds the prompt, so it must be LF too.
+extension/src/prompt.txt text eol=lf
