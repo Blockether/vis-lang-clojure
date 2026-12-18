@@ -470,11 +470,11 @@
         "type": "string"
       },
       {
-        "default": 30000,
-        "doc": "Maximum wait in milliseconds.",
-        "name": "wait_ms",
+        "default": 30,
+        "doc": "Seconds to wait, up to 30. Zero polls once.",
+        "name": "timeout",
         "required": false,
-        "type": "integer"
+        "type": "number"
       }
     ],
     "result": {

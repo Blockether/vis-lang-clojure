@@ -59,7 +59,8 @@ fn extension() -> Extension {
                 hooks::after_edit(cx).await
             })
         })
-        .prompt_callback(|cx, _facts| Box::pin(async move { hooks::context(cx).await }))
+        .prompt(include_str!("prompt.txt"))
+        .context(|cx, _facts| Box::pin(async move { hooks::context(cx).await }))
 }
 
 /// The package metadata the manifest is built from.

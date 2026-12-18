@@ -3,7 +3,7 @@
 //! A Vis block can write Clojure files. `before_block` records the workspace,
 //! `after_edit` asks the JVM reader which changed files no longer read, repairs
 //! the ones whose indentation shows the missing closers, and keeps the rest in
-//! the session state. The prompt callback beside them names what is still broken,
+//! the session state. The context callback beside them names what is still broken,
 //! so the next request starts from it.
 
 use std::{
@@ -111,16 +111,15 @@ pub async fn after_edit(cx: &CallContext) -> Result<Value> {
     Ok(Value::Null)
 }
 
-/// The text the model reads beside the tools: the prompt and what is still broken.
+/// What is still broken or repaired, added after the fixed prompt; none when clean.
 ///
 /// The report is a file beside the boot assets, so it survives the call that
 /// wrote it and needs no host state.
-pub async fn context(cx: &CallContext) -> Result<String> {
-    let base = include_str!("prompt.txt");
-    Ok(match read_report(cx).await {
-        Some(report) => render(base, &report),
-        None => base.to_owned(),
-    })
+pub async fn context(cx: &CallContext) -> Result<Option<String>> {
+    Ok(read_report(cx)
+        .await
+        .map(|report| render("", &report).trim_start().to_owned())
+        .filter(|text| !text.is_empty()))
 }
 
 /// The prompt, extended by what the last block left broken or repaired.
@@ -205,7 +204,7 @@ pub async fn check(cx: &CallContext, root: &Path, changed: &[String]) -> Report 
     report
 }
 
-/// Keep the report where the prompt callback reads it.
+/// Keep the report where the context callback reads it.
 pub async fn keep(cx: &CallContext, report: &Report) -> Result<()> {
     write_report(cx, report).await
 }

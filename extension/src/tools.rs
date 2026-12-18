@@ -50,10 +50,9 @@ pub async fn call(cx: &CallContext, id: &str, args: Value) -> Result<Value> {
         }
         "watch_changes" => {
             let since = request::text(&args, "since").ok_or(Error::BadArguments)?;
-            let wait = args["wait_ms"]
-                .as_u64()
-                .ok_or(Error::BadArguments)?
-                .min(30_000) as u32;
+            let seconds = args.get("timeout").and_then(Value::as_f64).unwrap_or(30.0);
+            let wait = std::time::Duration::try_from_secs_f64(seconds.min(30.0))
+                .map_err(|_| Error::BadArguments)?;
             encode(vis_lang::wait_for_changes(cx, since, wait).await?)
         }
         "repl_refresh" => repl_refresh(cx, &args).await,

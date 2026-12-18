@@ -1,6 +1,9 @@
 {
   "alias": "clj",
   "category": "tools",
+  "context": {
+    "handler": "context"
+  },
   "contract_version": 2,
   "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo and compiler checks, reader syntax checks, test runs and an nREPL.",
   "groups": [
@@ -539,11 +542,11 @@
               "type": "string"
             },
             {
-              "default": 30000,
-              "doc": "Maximum wait in milliseconds.",
-              "name": "wait_ms",
+              "default": 30,
+              "doc": "Seconds to wait, up to 30. Zero polls once.",
+              "name": "timeout",
               "required": false,
-              "type": "integer"
+              "type": "number"
             }
           ],
           "result": {
@@ -650,9 +653,7 @@
       }
     ]
   },
-  "prompt": {
-    "handler": "prompt"
-  },
+  "prompt": "- Clojure format, check and test -> use these verbs, not shell.\n- Format -> clj.format (`dry=True` to preview without writing).\n- Check -> clj.check (clj-kondo and compiler warnings).\n- Test -> clj.run_tests (`coverage=True` lists gaps per file). `affected=True` uses a fresh runner.\n- Changes -> clj.affected(cwd=...) or clj.watch_changes(since=revision).\n- clj.repl_eval reports pending changes. clj.repl_refresh reloads changed JVM namespaces and loaded project dependents, keeping session bindings.\n- Evaluate -> clj.repl_eval after clj.repl_start or clj.repl_connect.\n- REPL stays alive between calls -> clj.repl_status to check, clj.repl_stop to end.\n",
   "tools": [],
   "version": "4.1.0"
 }

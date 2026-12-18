@@ -38,7 +38,7 @@ hooks only use cached dependencies; they do not resolve missing dependencies.
 ## Refresh and affected tests
 
 `clj.affected(cwd="sub")` reports dirty paths under one project, relative to the session root.
-Omit `cwd` for the whole checkout. `clj.watch_changes(since=revision, wait_ms=30000)` waits for
+Omit `cwd` for the whole checkout. `clj.watch_changes(since=revision, timeout=30)` waits for
 checkout changes and returns paths, a revision, a sequence number and a completeness flag.
 
 `clj.run_tests(affected=True)` uses a fresh runner. It narrows a bare JVM run only if every change is

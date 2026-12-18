@@ -23,8 +23,8 @@ default = ["manifest"]
 manifest = ["vis-extension/manifest", "vis-lang/manifest", "dep:schemars"]
 
 [dependencies]
-vis-extension = { git = "https://github.com/Blockether/vis", rev = "eb517a1ad44494763d98b3f80b9d9e6cb3635b17", default-features = false, features = ["macros"] }
-vis-lang = { git = "https://github.com/Blockether/vis", rev = "eb517a1ad44494763d98b3f80b9d9e6cb3635b17", default-features = false }
+vis-extension = { git = "https://github.com/Blockether/vis", rev = "9e77ac87f8bd27d2169e738cde209a02e967cfb5", default-features = false, features = ["macros"] }
+vis-lang = { git = "https://github.com/Blockether/vis", rev = "9e77ac87f8bd27d2169e738cde209a02e967cfb5", default-features = false }
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
