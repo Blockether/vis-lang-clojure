@@ -655,5 +655,5 @@
   },
   "prompt": "- Clojure format, check and test -> use these verbs, not shell.\n- Format -> clj.format (`dry=True` to preview without writing).\n- Check -> clj.check (clj-kondo and compiler warnings).\n- Test -> clj.run_tests (`coverage=True` lists gaps per file). `affected=True` uses a fresh runner.\n- Changes -> clj.affected(cwd=...) or clj.watch_changes(since=revision).\n- clj.repl_eval reports pending changes. clj.repl_refresh reloads changed JVM namespaces and loaded project dependents, keeping session bindings.\n- Evaluate -> clj.repl_eval after clj.repl_start or clj.repl_connect.\n- REPL stays alive between calls -> clj.repl_status to check, clj.repl_stop to end.\n",
   "tools": [],
-  "version": "4.1.0"
+  "version": "5.0.0"
 }
