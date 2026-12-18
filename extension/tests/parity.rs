@@ -359,14 +359,17 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
 #[test]
 fn changed_tests_keep_all_paths_for_the_jvm_to_decide() {
     let mut ask = request::ask("run_tests", &json!({"affected": true}), &Plan::default()).unwrap();
+    let root = std::path::Path::new("/repo");
     request::changed_tests(
         &mut ask,
-        std::path::Path::new("/repo"),
+        root,
         &["test/a_test.clj".into(), "removed.clj".into()],
     );
     assert_eq!(ask.arg["fresh"], true);
+    // Paths join with the platform separator; the JVM reads both.
+    let path = |name: &str| root.join(name).to_string_lossy().into_owned();
     assert_eq!(
         ask.arg["changes"],
-        json!(["/repo/test/a_test.clj", "/repo/removed.clj"])
+        json!([path("test/a_test.clj"), path("removed.clj")])
     );
 }
